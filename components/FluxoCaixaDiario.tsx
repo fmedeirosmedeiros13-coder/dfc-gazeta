@@ -610,6 +610,17 @@ export const FluxoCaixaDiario: React.FC<FluxoCaixaDiarioProps> = ({
       // sugere resgate de aplicação (se a empresa tem saldo disponível) ou aporte
       // (se não tem, ou o saldo em aplicações não cobre o déficit).
       const latestApplicationSnapshot = applicationSnapshots[applicationSnapshots.length - 1] ?? null;
+      // Posição ATUAL das aplicações por empresa (aba Aplicações, inclui as
+      // lançadas à mão). A foto da importação fica só como reserva.
+      const aplicAtualPorEmpresa = useMemo(() => {
+          const m: Record<string, number> = {};
+          transactions.forEach(t => {
+              if (t.type !== TransactionType.APPLICATION) return;
+              const c = String(t.companyCode ?? '').trim().replace(/^0+(?=\d)/, '');
+              m[c] = (m[c] || 0) + (Number(t.value) || 0);
+          });
+          return m;
+      }, [transactions]);
 
       // Data do extrato importado mais recente (maior data entre todas as chaves
       // sim_close_ gravadas por qualquer banco/empresa). Dias ANTERIORES a essa
@@ -746,7 +757,8 @@ export const FluxoCaixaDiario: React.FC<FluxoCaixaDiarioProps> = ({
           structuredData.forEach(s => {
               // Posição em aplicações MENOS o que já foi resgatado no FC Diário
               // (e mais o que já foi aplicado) — não sugere resgatar 2x.
-              const dispInicial = (latestApplicationSnapshot?.porEmpresa[s.entity.id] || 0)
+              const cid = String(s.entity.id).replace(/^0+(?=\d)/, '');
+              const dispInicial = (cid in aplicAtualPorEmpresa ? aplicAtualPorEmpresa[cid] : (latestApplicationSnapshot?.porEmpresa[s.entity.id] || 0))
                   - calcResgAplicTotal(s.entity.id, dfcManualValues || {});
               let coberto = 0;   // déficit já coberto pelos avisos de dias anteriores
               displayDates.forEach((date, i) => {
@@ -769,7 +781,7 @@ export const FluxoCaixaDiario: React.FC<FluxoCaixaDiarioProps> = ({
           warnings.sort((a, b) => parseDate(a.date) - parseDate(b.date) || a.companyName.localeCompare(b.companyName));
           return warnings;
           // eslint-disable-next-line react-hooks/exhaustive-deps
-      }, [structuredData, displayDates, hideBeforeDate, latestApplicationSnapshot, latestImportedDateISO, dfcManualValues]);
+      }, [structuredData, displayDates, hideBeforeDate, latestApplicationSnapshot, aplicAtualPorEmpresa, latestImportedDateISO, dfcManualValues]);
 
       // Publica a NECESSIDADE TOTAL de resgate do período (soma dos avisos), para o
       // Demonstrativo mostrar no 1º dia da DFC.

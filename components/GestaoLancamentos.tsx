@@ -1,11 +1,11 @@
 import React, { useState, useRef, useMemo } from 'react';
 import { Transaction, TransactionType } from '../types';
-import { Plus, ArrowDownCircle, ArrowUpCircle, Briefcase, Upload, AlertTriangle, X, Check, CalendarDays, GitMerge, FileDown, RefreshCw, Pencil, Filter, Trash2, Download } from 'lucide-react';
+import { Plus, ArrowDownCircle, ArrowUpCircle, Briefcase, Upload, AlertTriangle, X, Check, CalendarDays, GitMerge, FileDown, RefreshCw, Pencil, Filter, Trash2, Download, Copy } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { Lancamentos } from './Lancamentos';
 import { MultiSelect } from './MultiSelect';
 import { useTransactionFilters } from '../hooks/useTransactionFilters';
-import { parseDate, formatCurrency, moveToNextBusinessDay, parseCalendarMonths, formatCalendarMonths, planWeeklyPrevistoImport, parseCalendarValidity, previstoImportWindow } from '../utils/finance';
+import { parseDate, formatCurrency, moveToNextBusinessDay, parseCalendarMonths, formatCalendarMonths, planWeeklyPrevistoImport, parseCalendarValidity, previstoImportWindow, PRODUTOS_APLICACAO, categoriaDoProduto, produtoDaCategoria } from '../utils/finance';
 import { resolveFlowFromConta, FLOW_DEPARA, FLOW_DEPARA_AMBIGUOUS, n2FromN3 } from '../utils/flowDePara';
 import { resolveCompanyFromCCPadrao } from '../utils/ccPadraoDePara';
 import { COMPANIES } from '../utils/finance';
@@ -115,6 +115,9 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
 
   const [pasteText, setPasteText] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
+  // Clonar: lançamento de ORIGEM cujos dados foram para o formulário. Gravar
+  // cria um NOVO registro (a origem fica intacta).
+  const [cloneFrom, setCloneFrom] = useState<Transaction | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // --- STATES MATCHING EXCEL COLUMNS EXACTLY ---
@@ -169,6 +172,7 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
     setMesCalendario('Todos');
     setValidadeCalendario('');
     setEditingId(null);
+    setCloneFrom(null);
   };
 
   // Sincronizar filtro quando muda a aba
@@ -184,8 +188,15 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
       });
   };
 
+  const handleClone = (t: Transaction) => {
+      handleEdit(t);
+      setEditingId(null);
+      setCloneFrom(t);
+  };
+
   const handleEdit = (t: Transaction) => {
       setEditingId(t.id);
+      setCloneFrom(null);
       
       // Determina a aba correta baseada no tipo da transação
       let targetTab: TabType = 'PAGAMENTOS';
@@ -242,6 +253,8 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
           setFluxoN2(t.flowTypeLevel2 || '');
           setNomeTipoFluxo(t.category || '');
           setValorOriginal(String(Number(t.value) || 0));
+          // Aplicações: o seletor de Produto mostra o produto da linha (FUNDOS → BTG, CDB → Banestes).
+          if (t.type === TransactionType.APPLICATION) setDescription(produtoDaCategoria(t.category, t.description));
       }
   };
 
@@ -249,6 +262,8 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
     e.preventDefault();
     const type = TAB_TO_TYPE[activeTab];
     if ((type === TransactionType.PAYABLE || type === TransactionType.RECEIVABLE) && !valorOriginal) return;
+    if (activeTab === 'APLICACOES' && !description) { alert('Selecione o Produto da aplicação (Fundo BTG, CDB Banestes ou Ebricks).'); return; }
+    if (activeTab === 'APLICACOES' && !valorOriginal) { alert('Informe o valor da aplicação.'); return; }
 
     const finalValue = valorOriginal ? parseFloat(valorOriginal) : 0;
 
@@ -314,8 +329,25 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
                 companyCode: empresa || original.companyCode,
                 date: dtPrevPagt ? dtPrevPagt : original.date,
                 value: valorOriginal !== '' ? finalValue : original.value,
-                ...(description ? { category: description } : {}),
+                ...(description ? { category: categoriaDoProduto(description) } : {}),
             };
+            // Trocou o produto: a descrição acompanha (a DFC também procura FUNDOS/CDB nela).
+            if (description && categoriaDoProduto(description) !== original.category) {
+                const manual = !original.documentNumber || original.documentNumber === 'Manual';
+                merged.description = manual
+                    ? `${description} — Manual`
+                    : `${categoriaDoProduto(description)} ${original.documentNumber} — ${original.establishment || ''}`.trim();
+            }
+            // Aplicação lançada à mão na versão antiga (sem nº de operação): veio
+            // com espécie "NF" e estab "1" de outras abas — arruma ao editar.
+            if (!original.documentNumber) {
+                const prod = PRODUTOS_APLICACAO.find(p => p.label === description);
+                merged.documentNumber = 'Manual';
+                merged.species = 'Ativa';
+                merged.establishment = '';
+                merged.emissionDate = merged.date;
+                if (prod) { merged.accountCode = prod.banco; merged.description = `${prod.label} — Manual`; }
+            }
             onUpdateTransaction(merged);
         } else if (original) {
             const merged: Transaction = { ...original };
@@ -333,6 +365,62 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
         } else {
             onUpdateTransaction(transactionData);
         }
+    } else if (cloneFrom) {
+        // CLONAR: parte da linha de origem (mantém banco, C/C, fluxo, fornecedor…)
+        // e troca só o que o formulário preencheu — grava como NOVO lançamento.
+        const novaData = normalizeManualDate(dtPrevPagt);
+        let novo: Transaction;
+        if (activeTab === 'APLICACOES') {
+            const prod = PRODUTOS_APLICACAO.find(p => p.label === description);
+            novo = {
+                ...cloneFrom,
+                companyCode: empresa || cloneFrom.companyCode,
+                date: novaData || new Date().toLocaleDateString('pt-BR'),
+                emissionDate: novaData || cloneFrom.emissionDate,
+                value: finalValue,
+                category: categoriaDoProduto(description),
+                // descrição do produto NOVO (a DFC também procura FUNDOS/CDB na descrição —
+                // manter a da origem fazia o clone somar no produto antigo)
+                description: `${description} — Manual`,
+                ...(prod && prod.category !== cloneFrom.category ? { accountCode: prod.banco || cloneFrom.accountCode } : {}),
+                documentNumber: 'Manual',            // não repete o nº da operação de origem
+                species: cloneFrom.species || 'Ativa',
+            };
+        } else {
+            novo = { ...cloneFrom };
+            (Object.keys(transactionData) as (keyof Transaction)[]).forEach(k => {
+                if (k === 'id' || k === 'type' || k === 'status') return;
+                const v = transactionData[k];
+                if (v === undefined || v === null || (typeof v === 'string' && v.trim() === '')) return;
+                (novo as any)[k] = v;
+            });
+            novo.date = novaData || cloneFrom.date;
+            if (valorOriginal !== '') novo.value = finalValue;
+        }
+        novo.id = crypto.randomUUID();
+        delete (novo as any).generatedFromCalendarId;   // o clone é lançamento próprio, não do Calendário
+        onAddTransaction(novo);
+    } else if (activeTab === 'APLICACOES') {
+        // Aplicação manual no mesmo formato da importada: categoria FUNDOS/CDB
+        // (antes ia "Geral" e ficava fora da DFC Consolidada e da consulta de
+        // saldo do resgate), banco do produto e situação Ativa — sem herdar
+        // campos de outras abas (espécie "NF", estab "1").
+        const prod = PRODUTOS_APLICACAO.find(p => p.label === description);
+        onAddTransaction({
+            id: crypto.randomUUID(),
+            type: TransactionType.APPLICATION,
+            status: 'REALIZADO',
+            date: transactionData.date,
+            emissionDate: transactionData.date,
+            value: finalValue,
+            companyCode: empresa,
+            category: categoriaDoProduto(description),
+            description: `${description} — Manual`,
+            documentNumber: 'Manual',
+            accountCode: prod?.banco || '',
+            species: 'Ativa',
+            businessUnit: COMPANIES.find(c => c.id === String(empresa).replace(/^0+(?=\d)/, ''))?.name,
+        } as Transaction);
     } else {
         onAddTransaction(transactionData);
     }
@@ -1998,10 +2086,10 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
         <div className="lg:col-span-1 bg-slate-900/40 p-5 rounded-xl shadow-sm border border-slate-800/60 h-full overflow-y-auto custom-scrollbar">
            <div className="flex items-center justify-between mb-4">
               <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2 uppercase">
-                {editingId ? <Pencil className="w-4 h-4" /> : <Plus className="w-4 h-4" />} 
-                {editingId ? 'Editar Registro' : activeTab.replace('_', ' ')}
+                {editingId ? <Pencil className="w-4 h-4" /> : cloneFrom ? <Copy className="w-4 h-4" /> : <Plus className="w-4 h-4" />} 
+                {editingId ? 'Editar Registro' : cloneFrom ? 'Clonar Registro' : activeTab.replace('_', ' ')}
               </h3>
-              {editingId && (
+              {(editingId || cloneFrom) && (
                   <button onClick={resetForm} className="text-xs text-red-400 hover:underline">Cancelar</button>
               )}
           </div>
@@ -2234,9 +2322,7 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
                     className="w-full p-2 border border-slate-700 bg-slate-800 text-slate-100 rounded text-xs focus:border-blue-500 outline-none"
                   >
                     <option value="">Selecione o Produto...</option>
-                    <option value="Fundo de Invest - BTG Pactual">Fundo de Invest - BTG Pactual</option>
-                    <option value="CDB - Banestes">CDB - Banestes</option>
-                    <option value="Ebricks">Ebricks</option>
+                    {PRODUTOS_APLICACAO.map(p => <option key={p.label} value={p.label}>{p.label}</option>)}
                   </select>
                 </div>
                 <div>
@@ -2254,7 +2340,7 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
                activeTab === 'TIPO_FLUXO' ? 'bg-orange-600 hover:bg-orange-700' :
                'bg-blue-600 hover:bg-blue-700'
              }`}>
-               {editingId ? 'Atualizar Registro' : 'Gravar Registro'}
+               {editingId ? 'Atualizar Registro' : cloneFrom ? 'Gravar Novo (clone)' : 'Gravar Registro'}
              </button>
           </form>
         </div>
@@ -2404,6 +2490,7 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
             <Lancamentos 
                 transactions={lancamentosFiltrados} 
                 onEdit={handleEdit} 
+                onClone={handleClone}
                 onDelete={onDeleteTransaction}
                 activeTab={activeTab} // Passando activeTab apenas se Lancamentos precisar de contexto extra
             />

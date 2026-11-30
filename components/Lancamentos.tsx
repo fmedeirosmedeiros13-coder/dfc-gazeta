@@ -1,16 +1,17 @@
 import React from 'react';
 import { Transaction, TransactionType } from '../types';
-import { Pencil, Trash2, Check } from 'lucide-react';
+import { Pencil, Trash2, Check, Copy } from 'lucide-react';
 import { classifyTax, formatCalendarMonths, parseDate, parseCalendarValidity } from '../utils/finance';
 
 interface LancamentosProps {
   transactions: Transaction[];
   onEdit: (t: Transaction) => void;
+  onClone?: (t: Transaction) => void;
   onDelete: (id: string) => void;
   activeTab?: string; // Opcional, para manter compatibilidade visual se necessário, ou para decidir colunas
 }
 
-export const Lancamentos: React.FC<LancamentosProps> = ({ transactions, onEdit, onDelete, activeTab }) => {
+export const Lancamentos: React.FC<LancamentosProps> = ({ transactions, onEdit, onClone, onDelete, activeTab }) => {
   
   // Helper para decidir qual cabeçalho mostrar. 
   // Se tivermos tipos misturados, precisamos de uma estratégia.
@@ -311,11 +312,16 @@ export const Lancamentos: React.FC<LancamentosProps> = ({ transactions, onEdit, 
             className={`transition-colors ${t.generatedFromCalendarId ? 'bg-amber-400/20 hover:bg-amber-400/30' : 'hover:bg-slate-800/40'}`}
           >
             {renderRow(t)}
-            <td className="px-2 py-2 text-center min-w-[60px]">
+            <td className="px-2 py-2 text-center min-w-[84px]">
               <div className="flex items-center justify-center gap-2">
                 <button onClick={() => onEdit(t)} className="text-slate-500 hover:text-blue-400 cursor-pointer" title="Editar">
                    <Pencil className="w-4 h-4" />
                 </button>
+                {onClone && (
+                  <button onClick={() => onClone(t)} className="text-slate-500 hover:text-emerald-400 cursor-pointer" title="Clonar (abre os dados no formulário para gravar um NOVO lançamento)">
+                    <Copy className="w-4 h-4" />
+                  </button>
+                )}
                 <button onClick={() => onDelete(t.id)} className="text-slate-500 hover:text-red-400 cursor-pointer" title="Excluir">
                   <Trash2 className="w-4 h-4" />
                 </button>

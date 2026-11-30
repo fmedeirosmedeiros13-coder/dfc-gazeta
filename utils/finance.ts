@@ -566,6 +566,26 @@ export function parseCalendarValidity(raw: unknown): string | undefined {
   return undefined;
 }
 
+// ─── Aplicações: produto do formulário × categoria do relatório TOTVS ───────
+// O relatório importado grava a categoria FUNDOS / CDB (é o que a DFC
+// Consolidada, a consulta de saldo do resgate etc. procuram). O lançamento
+// manual gravava "Geral" e ficava fora dessas somas.
+export const PRODUTOS_APLICACAO = [
+  { label: 'Fundo de Invest - BTG Pactual', category: 'FUNDOS', banco: '208' },
+  { label: 'CDB - Banestes',                category: 'CDB',    banco: '021' },
+  { label: 'Ebricks',                       category: 'Ebricks', banco: '' },
+] as const;
+export function categoriaDoProduto(label: string): string {
+  return PRODUTOS_APLICACAO.find(p => p.label === label)?.category || label;
+}
+export function produtoDaCategoria(category?: string, description?: string): string {
+  const txt = `${category || ''} ${description || ''}`.toLowerCase();
+  if (txt.includes('fundo') || txt.includes('btg')) return PRODUTOS_APLICACAO[0].label;
+  if (txt.includes('cdb')) return PRODUTOS_APLICACAO[1].label;
+  if (txt.includes('ebricks')) return PRODUTOS_APLICACAO[2].label;
+  return '';
+}
+
 /** Texto da coluna MÊS para exibir: "Todos" ou "Novembro", "Abril, Outubro"… */
 export function formatCalendarMonths(m?: number[]): string {
   if (!m || m.length === 0) return 'Todos';
