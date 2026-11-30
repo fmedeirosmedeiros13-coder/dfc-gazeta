@@ -564,6 +564,29 @@ export function formatCalendarMonths(m?: number[]): string {
 const isFullBRDate = (d?: string) => /^\d{1,2}\/\d{1,2}\/\d{4}$/.test(String(d || '').trim());
 const mondayOnOrBeforeTs = (ts: number) => { const dt = new Date(ts); const back = dt.getDay() === 0 ? 6 : dt.getDay() - 1; dt.setDate(dt.getDate() - back); dt.setHours(0, 0, 0, 0); return dt.getTime(); };
 
+// ─── Período (janela) do previsto importado ──────────────────────────────────
+// O arquivo semanal do TOTVS pode trazer títulos soltos com data ANTERIOR à
+// semana (vencidos/prorrogados, ex.: um título de 20/11 num arquivo de
+// 01/12–07/12). Antes o menor desses dias virava o início da janela e o
+// Calendário gerava recorrentes de 20/11 a 29/11, que não existem no fluxo.
+// Regra: só PREVISTO conta; e datas separadas do bloco principal por mais de
+// 6 dias sem nenhum título ficam fora da janela (são "soltas").
+const PREVISTO_GAP_MAX_DIAS = 6;
+export function previstoImportWindow(
+  rows: Pick<Transaction, 'date' | 'status' | 'generatedFromCalendarId'>[],
+): { start: number; end: number; ignored: string[] } | null {
+  const ts = [...new Set(
+    rows.filter(r => !r.generatedFromCalendarId && (r.status ?? 'PREVISTO') === 'PREVISTO' && isFullBRDate(r.date))
+        .map(r => parseDate(String(r.date).trim()))
+        .filter(n => n > 0),
+  )].sort((a, b) => a - b);
+  if (ts.length === 0) return null;
+  let i = ts.length - 1;
+  while (i > 0 && (ts[i] - ts[i - 1]) <= PREVISTO_GAP_MAX_DIAS * 86400000) i--;
+  const fmt = (n: number) => { const d = new Date(n); return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`; };
+  return { start: ts[i], end: ts[ts.length - 1], ignored: ts.slice(0, i).map(fmt) };
+}
+
 export function planWeeklyPrevistoImport(
   existing: Transaction[],
   incoming: Transaction[],
@@ -573,7 +596,11 @@ export function planWeeklyPrevistoImport(
     const novos = incoming.filter(t => t.type === type && !t.generatedFromCalendarId && isFullBRDate(t.date));
     if (novos.length === 0) continue;
     types.push(type);
-    const newMin = Math.min(...novos.map(t => parseDate(t.date)));
+    // Início da semana nova = início do bloco principal do arquivo (ignora
+    // títulos soltos de datas antigas — senão a "segunda da geração" virava
+    // a da semana do título solto e a segunda certa era apagada).
+    const win = previstoImportWindow(novos);
+    const newMin = win ? win.start : Math.min(...novos.map(t => parseDate(t.date)));
     const gen = mondayOnOrBeforeTs(newMin);               // segunda da geração
     if (gen < newMin) {
       const dt = new Date(gen);

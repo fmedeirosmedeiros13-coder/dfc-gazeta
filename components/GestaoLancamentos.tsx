@@ -5,7 +5,7 @@ import * as XLSX from 'xlsx';
 import { Lancamentos } from './Lancamentos';
 import { MultiSelect } from './MultiSelect';
 import { useTransactionFilters } from '../hooks/useTransactionFilters';
-import { parseDate, formatCurrency, moveToNextBusinessDay, parseCalendarMonths, formatCalendarMonths, planWeeklyPrevistoImport, parseCalendarValidity } from '../utils/finance';
+import { parseDate, formatCurrency, moveToNextBusinessDay, parseCalendarMonths, formatCalendarMonths, planWeeklyPrevistoImport, parseCalendarValidity, previstoImportWindow } from '../utils/finance';
 import { resolveFlowFromConta, FLOW_DEPARA, FLOW_DEPARA_AMBIGUOUS, n2FromN3 } from '../utils/flowDePara';
 import { resolveCompanyFromCCPadrao } from '../utils/ccPadraoDePara';
 import { COMPANIES } from '../utils/finance';
@@ -1141,11 +1141,16 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
 
       let calAdditions: Transaction[] = [];
       let calDeletions: string[] = [];
+      let calWindowInfo = '';
       const existingCalUpdates: Transaction[] = [];
       if (!skipGeneration) {
-          const { updates: calUpdates, additions, deletions } = runCalendarGeneration(importCalendar, importPayables);
+          const newFilePayables = activeTab === 'PAGAMENTOS'
+              ? newTransactions.filter(t => t.type === TransactionType.PAYABLE)
+              : undefined;
+          const { updates: calUpdates, additions, deletions, windowInfo } = runCalendarGeneration(importCalendar, importPayables, newFilePayables);
           calAdditions = additions;
           calDeletions = deletions;
+          calWindowInfo = windowInfo;
           newTransactions.push(...calAdditions);
           calUpdates.forEach(u => {
               const idx = newTransactions.findIndex(t => t.id === u.id);
@@ -1171,6 +1176,7 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
           }
           if (skipGeneration) partes.push(`Calendário salvo (cadastro fixo). Importe os Pagamentos ou use "Verificar & Gerar" para gerar as previsões.`);
           if (calAdditions.length > 0) partes.push(`${calAdditions.length} pagamento(s) recorrente(s) gerado(s) automaticamente (faltavam).`);
+          if (!skipGeneration && calWindowInfo) partes.push(calWindowInfo);
           if (calDeletions.length > 0) partes.push(`${calDeletions.length} pagamento(s) gerado(s) removido(s) por reconciliação (o real chegou).`);
           const extra = partes.length > 0 ? `\n\n` + partes.join('\n') : '';
 
@@ -1310,7 +1316,9 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
   //   e qualquer pagamento GERADO daquela obrigação é removido (reconciliação).
   // - Sem pagamento real e sem gerado                       -> gera um PAYABLE ('GERADO').
   // - Sem pagamento real mas já gerado                      -> mantém como está.
-  const runCalendarGeneration = (calendarItems: Transaction[], payables: Transaction[]) => {
+  // windowRows: linhas que definem a janela de geração (ao importar Pagamentos,
+  // só o arquivo novo). Sem ela, usa os pagamentos reais do sistema.
+  const runCalendarGeneration = (calendarItems: Transaction[], payables: Transaction[], windowRows?: Transaction[]) => {
       // Só pagamentos REAIS (não os que o próprio Calendário gerou) contam como "já presente".
       const realPayables = payables.filter(p => !p.generatedFromCalendarId);
       // Cada pagamento real registra TODAS as chaves possíveis (fornecedor+fluxo,
@@ -1353,12 +1361,16 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
               : NaN;
       };
 
-      // Janela = intervalo de datas do PREVISTO importado (min/max dos pagamentos reais).
+      // Janela = período do PREVISTO importado (só status PREVISTO; ao importar
+      // Pagamentos, só o ARQUIVO NOVO). Títulos soltos de datas antigas
+      // (ex.: 20/11 num arquivo de 01/12–07/12) ficam fora: antes viravam o
+      // início da janela e geravam recorrentes de 20/11 a 29/11.
       // A geração fica RESTRITA a essa janela: só gera recorrentes cujo dia cai nela.
-      const realDateNums = realPayables.map(p => toNum(p.date)).filter(n => !Number.isNaN(n));
-      const hasWindow = realDateNums.length > 0;
-      const minN = hasWindow ? Math.min(...realDateNums) : 0;
-      const maxN = hasWindow ? Math.max(...realDateNums) : 0;
+      const tsToNum = (t: number) => { const d = new Date(t); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); };
+      const win = previstoImportWindow(windowRows && windowRows.length > 0 ? windowRows : realPayables);
+      const hasWindow = !!win;
+      const minN = win ? tsToNum(win.start) : 0;
+      const maxN = win ? tsToNum(win.end) : 0;
 
       // Mês/ano de referência (fallback quando não há janela de datas, ex. dados sem data completa).
       const refCounts = new Map<string, number>();
@@ -1489,14 +1501,19 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
               updates.push({ ...cal, calendarStatus: 'GERADO', calendarValueDivergence: false });
           }
       });
-      return { updates, additions, deletions };
+      const fmtN = (n: number) => `${String(n % 100).padStart(2, '0')}/${String(Math.floor(n / 100) % 100).padStart(2, '0')}/${Math.floor(n / 10000)}`;
+      const windowInfo = win
+          ? `Recorrentes gerados só de ${fmtN(minN)} a ${fmtN(maxN)}.`
+            + (win.ignored.length > 0 ? ` Datas soltas fora da semana ignoradas: ${win.ignored.slice(0, 5).join(', ')}${win.ignored.length > 5 ? '…' : ''}.` : '')
+          : '';
+      return { updates, additions, deletions, windowInfo };
   };
 
   const handleCheckAndGenerate = () => {
       if (!onUpdateTransaction) return;
       const calendarItems = transactions.filter(t => t.type === TransactionType.CALENDAR);
       const payables = transactions.filter(t => t.type === TransactionType.PAYABLE);
-      const { updates, additions, deletions } = runCalendarGeneration(calendarItems, payables);
+      const { updates, additions, deletions, windowInfo } = runCalendarGeneration(calendarItems, payables);
       additions.forEach(onAddTransaction);
       deletions.forEach(id => onDeleteTransaction(id));
       updates.forEach(u => onUpdateTransaction(u));
@@ -1506,6 +1523,7 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
         `${additions.length} pagamento(s) gerado(s) (faltavam na importação).\n` +
         `${okCount} obrigação(ões) já presente(s) nos pagamentos.\n` +
         `${deletions.length} pagamento(s) gerado(s) removido(s) por reconciliação (o real chegou).`
+        + (windowInfo ? `\n\n${windowInfo}` : '')
       );
   };
 
