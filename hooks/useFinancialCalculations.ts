@@ -162,10 +162,13 @@ export function useFinancialCalculations({
   // aplicação (sai do caixa). É o MOVIMENTO real do período, diferente da
   // posição inteira já existente em Aplicações (que é importada).
 
+  // Só o período exibido no FC Diário (recalcula quando ele muda).
+  const periodoFCKey = JSON.stringify(getPeriodoFCDiario());
   const { totalManualResgates, totalManualAplicacoes } = useMemo(() => {
     const { resgates, aplicacoes } = calcResgAplicSplit(selectedCompany, manualValues);
     return { totalManualResgates: resgates, totalManualAplicacoes: aplicacoes };
-  }, [manualValues, selectedCompany]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [manualValues, selectedCompany, periodoFCKey]);
 
   return {
     filteredTransactions,

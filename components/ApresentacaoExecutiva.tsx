@@ -11,7 +11,7 @@ import html2canvas from "html2canvas";
 import { PPTExportAlternative } from './PPTExportAlternative';
 import { generatePayablesSlide, generateReceivablesSlide } from '../services/pptxNativeSlides';
 import { drawPayablesPage, drawReceivablesPage } from '../services/pdfNativeSlides';
-import { formatCurrency, parseDate, COMPANIES, BANKS_MAPPING, isCapexTransaction, isDistribLucrosTransaction, nome12, getPeriodoFCDiario, classifyTax, moveToNextBusinessDay, getNecessidadesFC } from '../utils/finance';
+import { formatCurrency, parseDate, COMPANIES, BANKS_MAPPING, isCapexTransaction, isDistribLucrosTransaction, nome12, getPeriodoFCDiario, chaveNoPeriodoFC, classifyTax, moveToNextBusinessDay, getNecessidadesFC } from '../utils/finance';
 
 // ── Gráficos dos quadros de Pontos Críticos ──────────────────────────────────
 const RiskDonut: React.FC<{ pct: number; color: string; caption?: string; small?: boolean; track?: string; pctFontSize?: string }> = ({ pct, color, caption, small, track, pctFontSize }) => {
@@ -411,8 +411,11 @@ export const ApresentacaoExecutiva: React.FC<ApresentacaoExecutivaProps> = ({
       // FC Diário: resgates, aplicações e mútuos (por empresa e por dia)
       const resgPor: Record<string, number> = {}, aplPor: Record<string, number> = {}, resgPorDia: Record<string, number> = {}, aplPorDia: Record<string, number> = {};
       const transfPor: Record<string, number> = {}; const transfDias = new Set<string>();
+      // Só o período do FC Diário (o que foi digitado em semanas anteriores fica salvo, mas não entra).
+      const periodoFC = getPeriodoFCDiario();
       Object.entries(mv).forEach(([k, v]) => {
           const n = Number(v) || 0; if (!n) return;
+          if (!chaveNoPeriodoFC(k, periodoFC)) return;
           const data = (k.match(/(\d{2}\/\d{2}\/\d{4})$/) || [])[1] || '';
           if (k.startsWith('sim_resg_')) { const c = normId(k.slice(9).split('_')[0]); if (n > 0) { add(resgPor, c, n); if (data) add(resgPorDia, data, n); } else { add(aplPor, c, -n); if (data) add(aplPorDia, data, -n); } }
           else if (k.startsWith('sim_transf_')) { add(transfPor, normId(k.slice(11).split('_')[0]), n); if (data) transfDias.add(data.slice(0, 5)); }

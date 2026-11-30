@@ -448,6 +448,22 @@ export function getStartDate(transactions: Transaction[]): string | undefined {
 }
 
 /**
+ * O FC Diário guarda TUDO o que foi digitado (Resg Aplic / Transf de todas as
+ * semanas — decisão: os dados não somem ao fechar o sistema). Mas os totais do
+ * Demonstrativo, DFC Consolidada, Sugestão e avisos tratam do PERÍODO exibido
+ * no FC Diário: um resgate de 25/11 não pode entrar no fluxo de 30/11–07/12.
+ * A chave termina com a data (sim_resg_{empresa}_{banco}_{dd/mm/aaaa}).
+ * Sem período publicado ou chave sem data: conta (comportamento antigo).
+ */
+export function chaveNoPeriodoFC(key: string, periodo: { inicio: string; fim: string } | null): boolean {
+  if (!periodo) return true;
+  const m = key.match(/(\d{2}\/\d{2}\/\d{4})$/);
+  if (!m) return true;
+  const t = parseDate(m[1]);
+  return t >= parseDate(periodo.inicio) && t <= parseDate(periodo.fim);
+}
+
+/**
  * Calcula o total de resgates/aplicações de uma empresa
  * a partir do mapa dfcManualValues.
  *
@@ -458,8 +474,9 @@ export function calcResgAplicTotal(
   manualValues: Record<string, number>,
 ): number {
   let total = 0;
+  const periodo = getPeriodoFCDiario();
   for (const [key, val] of Object.entries(manualValues ?? {})) {
-    if (key.startsWith('sim_resg_')) {
+    if (key.startsWith('sim_resg_') && chaveNoPeriodoFC(key, periodo)) {
       // Formato: sim_resg_{companyId}_{...}
       const parts = key.split('_');
       if (parts[2] === companyId) {
@@ -486,8 +503,9 @@ export function calcResgAplicSplit(
 ): { resgates: number; aplicacoes: number } {
   let resgates = 0;
   let aplicacoes = 0;
+  const periodo = getPeriodoFCDiario();
   for (const [key, val] of Object.entries(manualValues ?? {})) {
-    if (!key.startsWith('sim_resg_')) continue;
+    if (!key.startsWith('sim_resg_') || !chaveNoPeriodoFC(key, periodo)) continue;
     if (companyId !== 'all') {
       const parts = key.split('_');
       if (parts[2] !== companyId) continue;
@@ -635,8 +653,9 @@ export function calcResgAplicByFund(
 ): { btg: number; banestes: number; total: number } {
   let btg = 0, banestes = 0;
   const mv = manualValues ?? {};
+  const periodo = getPeriodoFCDiario();
   for (const [key, val] of Object.entries(mv)) {
-    if (!key.startsWith('sim_resg_')) continue;
+    if (!key.startsWith('sim_resg_') || !chaveNoPeriodoFC(key, periodo)) continue;
     const rest = key.slice('sim_resg_'.length);           // {empresa}_{banco}_{data}
     const i1 = rest.indexOf('_');
     if (i1 === -1 || rest.slice(0, i1) !== companyId) continue;
@@ -709,8 +728,9 @@ export function calcTransfTotal(
   manualValues: Record<string, number>,
 ): number {
   let total = 0;
+  const periodo = getPeriodoFCDiario();
   for (const [key, val] of Object.entries(manualValues ?? {})) {
-    if (!key.startsWith('sim_transf_')) continue;
+    if (!key.startsWith('sim_transf_') || !chaveNoPeriodoFC(key, periodo)) continue;
     const parts = key.split('_');
     if (parts[2] === companyId) total += Number(val) || 0;
   }
