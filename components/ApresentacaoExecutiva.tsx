@@ -70,6 +70,8 @@ interface ApresentacaoExecutivaProps {
   totalManualResgates: number;
   totalManualAplicacoes: number;
   applicationSnapshots?: import('../hooks/useApplicationSnapshots').ApplicationSnapshot[];
+  /** Simulação de recebimento ligada (% do Contas a Receber previsto) — null = desligada. */
+  simReceivablePct?: number | null;
   onExit: () => void;
 }
 
@@ -177,6 +179,7 @@ export const ApresentacaoExecutiva: React.FC<ApresentacaoExecutivaProps> = ({
   totalManualResgates, 
   totalManualAplicacoes,
   applicationSnapshots = [],
+  simReceivablePct = null,
   onExit 
 }) => {
 
@@ -818,6 +821,11 @@ export const ApresentacaoExecutiva: React.FC<ApresentacaoExecutivaProps> = ({
                 <div style={{ display: 'inline-block', whiteSpace: 'nowrap', padding: '0.85cqw 1.4cqw', border: '1px solid rgba(125,211,252,.45)', borderRadius: '0.7cqw', fontSize: 'clamp(9px, 1.32cqw, 25px)', color: '#e2e8f0', background: 'rgba(15,23,42,.35)' }}>
                     Período: <b style={{ color: '#fff' }}>{dateRange}</b>
                 </div>
+                {simReceivablePct !== null && (
+                    <div style={{ marginTop: '1cqw', display: 'inline-block', whiteSpace: 'nowrap', padding: '0.6cqw 1.2cqw', border: '1px solid rgba(251,191,36,.7)', borderRadius: '0.7cqw', fontSize: 'clamp(8px, 1.1cqw, 21px)', color: '#fde68a', background: 'rgba(120,53,15,.35)', fontWeight: 700, letterSpacing: '0.04em' }}>
+                        SIMULAÇÃO — recebimentos previstos a {simReceivablePct.toLocaleString('pt-BR')}%
+                    </div>
+                )}
             </div>
 
             {/* Rodapé */}

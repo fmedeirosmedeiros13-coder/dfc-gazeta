@@ -17,6 +17,7 @@
  */
 
 import { Transaction, TransactionType } from '../types';
+import { getSimulacaoPct } from './simulacao';
 
 // ─── 1. MAPEAMENTO DE EMPRESAS ────────────────────────────────────────────────
 
@@ -405,8 +406,12 @@ export function calcSaldoInicialDoDia(companyIds: string[], dateBR: string, manu
 export interface NecessidadeResgate { inicio: string; total: number; disponivelTotal: number; falta: number; porEmpresa: [string, number][]; }
 export function getNecessidadesFC(): NecessidadeResgate | null {
   try {
-    const v = JSON.parse(localStorage.getItem('fc_necessidades') || 'null');
+    // Simulação de recebimento ligada → usa a necessidade calculada COM a
+    // simulação (mesmo %); desligada → a real.
+    const simPct = getSimulacaoPct();
+    const v = JSON.parse(localStorage.getItem(simPct !== null ? 'fc_necessidades_sim' : 'fc_necessidades') || 'null');
     const p = getPeriodoFCDiario();
+    if (simPct !== null && (!v || v.simPct !== simPct)) return null;
     return v && p && v.inicio === p.inicio && v.total > 0.5 ? v : null;
   } catch { return null; }
 }

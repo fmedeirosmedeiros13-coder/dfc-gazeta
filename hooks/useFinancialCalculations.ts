@@ -25,17 +25,22 @@ import {
   normalizeCompanyId,
   byDate,
 } from '../utils/finance';
+import { aplicarSimulacaoRecebimento } from '../utils/simulacao';
 
 interface UseFinancialCalculationsParams {
   transactions: Transaction[];
   realizedTransactions: Transaction[];
   selectedCompany: string;
   manualValues: ManualValues;
+  /** Simulação: % do Contas a Receber previsto a considerar (null = desligada). */
+  simReceivablePct?: number | null;
 }
 
 interface UseFinancialCalculationsResult {
-  /** Transações previstas filtradas pela empresa selecionada. */
+  /** Transações previstas filtradas pela empresa selecionada (com a simulação aplicada, se ligada). */
   filteredTransactions: Transaction[];
+  /** Mesmas transações, SEM simulação — para Previsto vs Realizado. */
+  filteredTransactionsReal: Transaction[];
   /** Transações realizadas filtradas pela empresa selecionada. */
   filteredRealized: Transaction[];
   /** IDs únicos de empresas presentes em ambas as listas, ordenados numericamente. */
@@ -61,16 +66,23 @@ export function useFinancialCalculations({
   realizedTransactions,
   selectedCompany,
   manualValues,
+  simReceivablePct = null,
 }: UseFinancialCalculationsParams): UseFinancialCalculationsResult {
 
   // ─── Filtros por empresa ─────────────────────────────────────────────────
 
-  const filteredTransactions = useMemo(() => {
+  const filteredTransactionsReal = useMemo(() => {
     if (selectedCompany === 'all') return transactions;
     return transactions.filter(
       t => normalizeCompanyId(t.companyCode) === selectedCompany
     );
   }, [transactions, selectedCompany]);
+
+  // Simulação de recebimento: só muda o que as telas mostram, nada gravado.
+  const filteredTransactions = useMemo(
+    () => aplicarSimulacaoRecebimento(filteredTransactionsReal, simReceivablePct),
+    [filteredTransactionsReal, simReceivablePct]
+  );
 
   const filteredRealized = useMemo(() => {
     if (selectedCompany === 'all') return realizedTransactions;
@@ -172,6 +184,7 @@ export function useFinancialCalculations({
 
   return {
     filteredTransactions,
+    filteredTransactionsReal,
     filteredRealized,
     uniqueCompanies,
     summary,

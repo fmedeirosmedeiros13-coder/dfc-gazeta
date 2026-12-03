@@ -37,7 +37,7 @@ import { SuggestionView }        from './components/SuggestionView';
 import {
   FileSpreadsheet, Scale, CalendarRange, LayoutGrid,
   Calculator, PieChart, Table2, Save, AlertTriangle,
-  Bell, RefreshCw, TrendingUp, Activity, ShieldAlert, Lightbulb,
+  Bell, RefreshCw, TrendingUp, Activity, ShieldAlert, Lightbulb, FlaskConical, X,
 } from 'lucide-react';
 
 // Serviços e engines
@@ -45,6 +45,7 @@ import { analyzeFinancialData, type ExecutiveAnalysis } from './services/claudeS
 import { syncFromERP, getERPConfigFromEnv }             from './services/erpConnector';
 import { notificationService }                           from './services/notifications';
 import { withNormCompany } from './utils/finance';
+import { setSimulacaoPct, isRecebimentoPrevisto } from './utils/simulacao';
 
 // Hooks
 import { useFinancialCalculations } from './hooks/useFinancialCalculations';
@@ -111,11 +112,29 @@ export default function App() {
   const [isSyncingERP,          setIsSyncingERP]          = useState(false);
   const [lastERPSync,           setLastERPSync]           = useState<Date | null>(null);
 
+  // Simulação de recebimento (% do Contas a Receber previsto). Não fica salva:
+  // ao recarregar a página volta ao normal. null = desligada.
+  const [simPct,     setSimPctState] = useState<number | null>(null);
+  const [simAberta,  setSimAberta]   = useState(false);
+  const [simDigitado, setSimDigitado] = useState('80');
+  const setSimPct = (p: number | null) => {
+    setSimulacaoPct(p);          // avisa o módulo ANTES de re-renderizar (FC Diário lê de lá)
+    setSimPctState(p === 100 ? null : p);
+  };
+  const aplicarSimDigitado = (txt: string) => {
+    const n = parseFloat(String(txt).replace(',', '.'));
+    if (!Number.isFinite(n) || n < 0 || n > 200) { alert('Informe um percentual entre 0 e 200.'); return; }
+    setSimPct(n);
+    setSimAberta(false);
+    auditLog.record({ action: 'MANUAL_VALUE_CHANGE', subject: 'simulacao_recebimento_pct', after: n });
+  };
+
   const logoInputRef = useRef<HTMLInputElement>(null);
 
   // ── 2. Cálculos financeiros ───────────────────────────────────────────────
   const {
     filteredTransactions,
+    filteredTransactionsReal,
     filteredRealized,
     uniqueCompanies,
     summary,
@@ -127,7 +146,18 @@ export default function App() {
     realizedTransactions,
     selectedCompany,
     manualValues,
+    simReceivablePct: simPct,
   });
+
+  // Totais do Contas a Receber previsto (real × simulado) para a faixa de aviso.
+  const simTotais = useMemo(() => {
+    if (simPct === null) return null;
+    const soma = (ts: Transaction[]) => ts.filter(isRecebimentoPrevisto).reduce((a, t) => a + (Number(t.value) || 0), 0);
+    const real = soma(filteredTransactionsReal);
+    const sim  = soma(filteredTransactions);
+    return { real, sim, diferenca: sim - real };
+  }, [simPct, filteredTransactions, filteredTransactionsReal]);
+  const fmtSim = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0, minimumFractionDigits: 0 });
 
   // ── 3. Persistência IndexedDB ─────────────────────────────────────────────
   const { isReady, lastSaved, isSaving, clearAll } = usePersistence({
@@ -192,14 +222,15 @@ export default function App() {
   // ── 6. Detecção de alertas ────────────────────────────────────────────────
   useEffect(() => {
     if (!isReady) return;
+    // Alertas sempre sobre os dados reais (a simulação não dispara notificação).
     const detected = detectAlerts({
-      transactions:         filteredTransactions,
+      transactions:         filteredTransactionsReal,
       realizedTransactions: filteredRealized,
       manualValues,
     });
     setAlerts(detected);
     notificationService.processAlerts(detected);
-  }, [filteredTransactions, filteredRealized, manualValues, isReady]);
+  }, [filteredTransactionsReal, filteredRealized, manualValues, isReady]);
 
   const counts = useMemo(() => alertCount(alerts), [alerts]);
 
@@ -366,6 +397,7 @@ export default function App() {
         totalManualResgates={totalManualResgates}
         totalManualAplicacoes={totalManualAplicacoes}
         applicationSnapshots={applicationSnapshots.snapshots}
+        simReceivablePct={simPct}
         onExit={() => setViewMode(ViewMode.DASHBOARD_DAILY_GAZETA)}
       />
     );
@@ -418,6 +450,60 @@ export default function App() {
               </div>
             )}
 
+            {/* Simulação de recebimento */}
+            <div className="relative">
+              <button
+                onClick={() => { setSimDigitado(String(simPct ?? 80)); setSimAberta(a => !a); }}
+                className={simPct !== null
+                  ? 'flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/60 text-amber-300 text-xs font-semibold hover:bg-amber-500/25 transition-colors'
+                  : 'flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800/60 border border-slate-700/60 text-slate-400 text-xs font-medium hover:text-slate-200 hover:bg-slate-700/60 transition-colors'}
+                title="Simular o fluxo considerando só uma porcentagem do Contas a Receber previsto"
+              >
+                <FlaskConical size={12} />
+                {simPct !== null ? `Simulação ${simPct.toLocaleString('pt-BR')}%` : 'Simulação'}
+              </button>
+              {simAberta && (
+                <div className="absolute right-0 top-full mt-2 z-50 w-72 rounded-xl border border-slate-700 bg-slate-900 shadow-2xl p-4 text-xs text-slate-300">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="font-semibold text-slate-100 text-sm">Simular recebimento</span>
+                    <button onClick={() => setSimAberta(false)} className="text-slate-500 hover:text-slate-200"><X size={14} /></button>
+                  </div>
+                  <p className="text-slate-400 mb-3 leading-relaxed">
+                    Considera só uma porcentagem do <b className="text-slate-200">Contas a Receber previsto</b> em todas as telas
+                    (exceto Cadastro e Previsto vs Realizado). Os dados salvos não mudam.
+                  </p>
+                  <div className="flex gap-1.5 mb-3">
+                    {[50, 70, 80, 90].map(p => (
+                      <button key={p} onClick={() => aplicarSimDigitado(String(p))}
+                        className={`flex-1 py-1.5 rounded-md border transition-colors ${simPct === p ? 'bg-amber-500/20 border-amber-500/60 text-amber-200' : 'bg-slate-800 border-slate-700 hover:bg-slate-700 text-slate-200'}`}>
+                        {p}%
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-2 mb-3">
+                    <input
+                      value={simDigitado}
+                      onChange={e => setSimDigitado(e.target.value)}
+                      onKeyDown={e => { if (e.key === 'Enter') aplicarSimDigitado(simDigitado); }}
+                      className="w-20 bg-slate-950 border border-slate-700 rounded-md px-2 py-1.5 text-right text-slate-100 outline-none focus:border-amber-500/60"
+                      inputMode="decimal"
+                    />
+                    <span className="text-slate-400">%</span>
+                    <button onClick={() => aplicarSimDigitado(simDigitado)}
+                      className="ml-auto px-3 py-1.5 rounded-md bg-amber-500/20 border border-amber-500/60 text-amber-200 font-semibold hover:bg-amber-500/30">
+                      Aplicar
+                    </button>
+                  </div>
+                  {simPct !== null && (
+                    <button onClick={() => { setSimPct(null); setSimAberta(false); auditLog.record({ action: 'MANUAL_VALUE_CHANGE', subject: 'simulacao_recebimento_pct', after: 'desligada' }); }}
+                      className="w-full py-1.5 rounded-md bg-slate-800 border border-slate-700 hover:bg-slate-700 text-slate-200">
+                      Desligar simulação (voltar a 100%)
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
             {/* Sincronização ERP */}
             <button
               onClick={handleERPSync}
@@ -452,6 +538,23 @@ export default function App() {
             </select>
           </div>
         </header>
+
+        {/* Faixa de aviso da simulação */}
+        {simPct !== null && simTotais && (
+          <div className="mb-4 px-4 py-2.5 rounded-lg bg-amber-500/10 border border-amber-500/50 text-xs text-amber-200 flex items-center gap-3 flex-wrap">
+            <FlaskConical size={14} className="shrink-0" />
+            <span>
+              <b>SIMULAÇÃO ATIVA</b> — recebimentos previstos considerados a <b>{simPct.toLocaleString('pt-BR')}%</b>:{' '}
+              {fmtSim(simTotais.sim)} de {fmtSim(simTotais.real)} ({simTotais.diferenca < 0 ? '' : '+'}{fmtSim(simTotais.diferenca)}).
+              {(viewMode === ViewMode.DATA_ENTRY || viewMode === ViewMode.DASHBOARD_BY_COMPANY) && (
+                <span className="text-amber-300/80"> Esta tela mostra os valores reais.</span>
+              )}
+            </span>
+            <button onClick={() => setSimPct(null)} className="ml-auto px-2.5 py-1 rounded-md border border-amber-500/50 hover:bg-amber-500/20 text-amber-100">
+              Desligar
+            </button>
+          </div>
+        )}
 
         {/* Snapshot count info */}
         {snapshots.snapshots.length >= 3 && (
@@ -563,7 +666,7 @@ export default function App() {
         ) : (
           <Dashboard
             key={viewMode}
-            transactions={filteredTransactions}
+            transactions={viewMode === ViewMode.DASHBOARD_BY_COMPANY ? filteredTransactionsReal : filteredTransactions}
             realizedTransactions={filteredRealized}
             summary={summary}
             aiAnalysis={aiAnalysis}

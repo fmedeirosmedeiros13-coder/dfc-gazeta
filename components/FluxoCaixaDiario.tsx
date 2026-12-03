@@ -1,4 +1,5 @@
 import React, { useMemo, useEffect, useState, useRef } from 'react';
+import { isSimulacaoAtiva, getSimulacaoPct } from '../utils/simulacao';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { parseBanestesExtrato, type BanestesExtratoParseResult } from '../engines/banestesExtratoParser';
@@ -479,7 +480,12 @@ export const FluxoCaixaDiario: React.FC<FluxoCaixaDiarioProps> = ({
               // valer para TODOS os dias (não só o primeiro): ex.: extrato de
               // 04/08 (fechamento 70.512,72) vira o SD Inicial de 05/08; extrato
               // de 05/08 (fechamento 21.922,91) vira o SD Inicial de 06/08.
-              const realPrevClose = prevDisplayISO
+              // Simulação de recebimento ligada: NÃO usa o fechamento gravado do dia
+              // anterior (ele é o saldo real calculado, gravado sem a simulação) —
+              // senão a redução do recebimento não passaria para o dia seguinte.
+              // Fechamento de EXTRATO continua valendo: a importação já grava o
+              // SD Inicial do dia seguinte (sim_sd_ini_, prioridade 1 abaixo).
+              const realPrevClose = prevDisplayISO && !isSimulacaoAtiva()
                 ? dfcManualValues?.[`sim_close_${storageId}_${prevDisplayISO}`]
                 : undefined;
 
@@ -568,6 +574,9 @@ export const FluxoCaixaDiario: React.FC<FluxoCaixaDiarioProps> = ({
       // Guarda contra regravação: só escreve quando o valor realmente muda.
       useEffect(() => {
           if (!onManualValueChange) return;
+          // Simulação de recebimento ligada: NÃO grava fechamentos simulados
+          // (senão a semana seguinte herdaria um saldo que não é real).
+          if (isSimulacaoAtiva()) return;
           structuredData.forEach(comp => {
               comp.banks.forEach(br => {
                   const storageId = `${comp.entity.id}_${br.bank.id}`;
@@ -795,7 +804,11 @@ export const FluxoCaixaDiario: React.FC<FluxoCaixaDiarioProps> = ({
               });
               Object.entries(porEmp).forEach(([n, v]) => { falta += Math.max(0, v - (dispPorEmp[n] || 0)); });
               const total = Object.values(porEmp).reduce((a, b) => a + b, 0);
-              localStorage.setItem('fc_necessidades', JSON.stringify({
+              // Com simulação ligada grava em chave separada (com o %), para o
+              // Demonstrativo usar a necessidade simulada só enquanto ela estiver ligada.
+              const simPct = getSimulacaoPct();
+              localStorage.setItem(simPct !== null ? 'fc_necessidades_sim' : 'fc_necessidades', JSON.stringify({
+                  simPct,
                   inicio: displayDates[0] || '', total: Math.round(total), falta: Math.round(falta),
                   disponivelTotal: Math.round(Object.values(dispPorEmp).reduce((a, b) => a + b, 0)),
                   porEmpresa: Object.entries(porEmp).sort((a, b) => b[1] - a[1]).map(([n, v]) => [n, Math.round(v)]),
