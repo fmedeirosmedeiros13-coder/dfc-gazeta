@@ -867,22 +867,22 @@ export const ApresentacaoExecutiva: React.FC<ApresentacaoExecutivaProps> = ({
                     const lastSnapTotal = applicationSnapshots.length
                         ? [...applicationSnapshots].sort((a, b) => (a.dateISO < b.dateISO ? 1 : -1))[0].totalGeral : 0;
                     const appOpening = appTx.length > 0 ? appTx.reduce((acc, t) => acc + (Number(t.value) || 0), 0) : lastSnapTotal;
-                    // Necessidade de resgate apontada pelo FC Diário (ainda não lançada),
-                    // considerada no 1º dia da DFC: sai das aplicações e entra no caixa.
-                    const necRes = getNecessidadesFC()?.total || 0;
-                    const appClosing = appOpening + totalManualAplicacoes - totalManualResgates - necRes;
+                    // Só o que foi LANÇADO no FC Diário entra nas caixas. A necessidade de
+                    // resgate apontada pelo FC Diário é só alerta (texto da Análise): pode
+                    // entrar dinheiro no dia e o resgate não ser preciso.
+                    const appClosing = appOpening + totalManualAplicacoes - totalManualResgates;
 
                     const caixaRows = [
                         { l: 'SD Inicial',               v: initialBalance,       c: '#283848', b: true },
                         { l: '(+) Entradas',             v: summary.totalInflow,  c: '#2E7D63' },
                         { l: '(−) Saídas (op.)',         v: saidasOperac,         c: '#B0574E' },
                         { l: '(−) Investimentos/Capex',  v: totalCapex,           c: '#B0574E' },
-                        { l: '(−/+) Aplic/Resg',         v: aplicResgNet + necRes, c: '#283848' },   // inclui o resgate necessário (previsão)
-                        { l: 'SD Final',                 v: netPeriodResult + necRes, c: '#283848', b: true, tot: true },
+                        { l: '(−/+) Aplic/Resg',         v: aplicResgNet,         c: '#283848' },
+                        { l: 'SD Final',                 v: netPeriodResult,      c: '#283848', b: true, tot: true },
                     ];
                     const aplicRows = [
                         { l: 'SD Inicial',    v: appOpening,            c: '#283848', b: true },
-                        { l: '(−) Resgates',  v: totalManualResgates + necRes, c: '#283848' },   // lançados + necessários (previsão do FC Diário)
+                        { l: '(−) Resgates',  v: totalManualResgates,  c: '#283848' },   // só os lançados no FC Diário
                         { l: '(+) Aplicações',v: totalManualAplicacoes,c: '#283848' },
                         { l: 'SD Final',      v: appClosing,           c: '#283848', b: true, tot: true },
                     ];
