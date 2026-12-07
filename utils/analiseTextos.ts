@@ -79,9 +79,10 @@ export function gerarAnalise(variante: number, x: DadosAnalise): string {
   const totResg = Object.values(x.resgPor).reduce((a, b) => a + b, 0);
   const totApl = Object.values(x.aplPor).reduce((a, b) => a + b, 0);
   const nec = x.necessidade && x.necessidade.total > 0.5 ? x.necessidade : null;
-  const necTot = nec?.total || 0;
-  const appFim = x.appIni + totApl - totResg - necTot;
-  const caixaFim = x.saldoInicial + x.entradas - x.saidasTotal + totResg - totApl + necTot;
+  // A necessidade de resgate é só ALERTA (fraseNec): não entra nos saldos —
+  // só o resgate efetivamente lançado no FC Diário (totResg) conta.
+  const appFim = x.appIni + totApl - totResg;
+  const caixaFim = x.saldoInicial + x.entradas - x.saidasTotal + totResg - totApl;
   const dispon = caixaFim + appFim;
   const sg = (id: string) => x.siglas[id] || id;
   const det = (m: Record<string, number>) => Object.entries(m).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([c, v]) => `${sg(c)}: ${mil(v)}`).join(' | ');
@@ -129,7 +130,7 @@ export function gerarAnalise(variante: number, x: DadosAnalise): string {
     out.push('CAIXA OPERACIONAL E TOTAL DE DISPONIBILIDADES');
     out.push(`Resumo Gerencial: ${resultadoOp >= 0 ? 'Superávit' : 'Déficit'} operacional de ${mil(resultadoOp)} (entradas de ${mil(x.entradas)} vs. saídas de ${mil(x.saidasOp)}). ${extrasInv.length ? `Somando ${lista(extrasInv)}, a` : 'A'} variação líquida de caixa é de ${milS(variacao)}, ${variacao < 0 ? `absorvida pelo saldo inicial em conta corrente${totResg > 0 ? ' e resgates' : ''}` : 'reforçando o saldo em conta corrente'}.`);
     if (x.appIni > 0 || totResg || totApl) {
-      const movs = [totResg ? `resgates de ${mil(totResg)} (${det(x.resgPor)})` : '', totApl ? `aplicações de ${mil(totApl)} (${det(x.aplPor)})` : '', necTot ? `o resgate necessário previsto de ${mil(necTot)}` : ''].filter(Boolean);
+      const movs = [totResg ? `resgates de ${mil(totResg)} (${det(x.resgPor)})` : '', totApl ? `aplicações de ${mil(totApl)} (${det(x.aplPor)})` : ''].filter(Boolean);
       out.push(`Saldo em Aplicações: Posição inicial de ${mil(x.appIni)}.${movs.length ? ` Com ${lista(movs)}, o saldo final aplicado encerra em ${mil(appFim)}` : ' Sem aplicações ou resgates previstos, o saldo aplicado se mantém'} — totalizando ${mil(dispon)} em disponibilidades consolidadas.`);
     }
     if (x.entradas > 0 && diaTop) out.push(pctN(vTop, x.entradas) >= 40
@@ -165,7 +166,7 @@ export function gerarAnalise(variante: number, x: DadosAnalise): string {
     // ── Gestora, redação alternativa (visão executiva) ──
     out.push('POSIÇÃO DE CAIXA E DISPONIBILIDADES DO PERÍODO');
     out.push(`Visão Geral: O período parte de ${mil(x.saldoInicial)} em conta corrente e deve encerrar em ${mil(caixaFim)}. As entradas previstas (${mil(x.entradas)}) ${resultadoOp >= 0 ? 'superam' : 'não cobrem'} as saídas operacionais (${mil(x.saidasOp)}), gerando ${resultadoOp >= 0 ? 'superávit' : 'déficit'} operacional de ${mil(resultadoOp)}${extrasInv.length ? `; com ${lista(extrasInv)}, o caixa varia ${milS(variacao)}` : ''}.`);
-    if (x.appIni > 0 || totResg || totApl || necTot) out.push(`Aplicações: O saldo aplicado passa de ${mil(x.appIni)} para ${mil(appFim)}${necTot ? ` (já considerando o resgate necessário de ${mil(necTot)})` : ''}${totResg ? `, com ${mil(totResg)} resgatados (${det(x.resgPor)})` : ''}${totApl ? `${totResg ? ' e' : ', com'} ${mil(totApl)} aplicados (${det(x.aplPor)})` : ''}${!totResg && !totApl && !necTot ? ', sem movimentação prevista' : ''}. As disponibilidades consolidadas somam ${mil(dispon)}.`);
+    if (x.appIni > 0 || totResg || totApl) out.push(`Aplicações: O saldo aplicado passa de ${mil(x.appIni)} para ${mil(appFim)}${totResg ? `, com ${mil(totResg)} resgatados (${det(x.resgPor)})` : ''}${totApl ? `${totResg ? ' e' : ', com'} ${mil(totApl)} aplicados (${det(x.aplPor)})` : ''}${!totResg && !totApl ? ', sem movimentação prevista' : ''}. As disponibilidades consolidadas somam ${mil(dispon)}.`);
     if (x.entradas > 0 && diaTop) out.push(`Recebimentos: O pico de entradas ocorre em ${dm(diaTop)}, com ${mil(vTop)} (${pct(vTop, x.entradas)} da semana)${x.topClientesParticular.length ? `; os maiores clientes são ${lista(x.topClientesParticular.slice(0, 3))}` : ''}${gov ? `, e o Governo responde por ${pct(gov, totRec)} do previsto` : ''}.`);
     if (x.rubricas.length) out.push(`Desembolsos: ${enc.length ? `Folha e encargos respondem por ${pct(somaEnc, x.saidasOp)} das saídas operacionais (${lista(enc.map(([g, val]) => `${g} ${mil(val)}`))})` : `As cinco maiores rubricas somam ${pct(somaRub, x.saidasOp)} das saídas`}${op.length ? `; entre os demais, destaca-se ${op[0][0]} (${mil(op[0][1])})` : ''}${debitos.length ? `. Datas-chave: ${lista(debitos)}` : ''}.`);
     const dest = [fraseNec, fraseMutuo('gestora'), fraseZeradas].filter(Boolean);
