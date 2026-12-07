@@ -11,7 +11,7 @@ import { detectBank } from '../engines/bankExtratoDetector';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 import { Transaction, TransactionType, ManualValues } from '../types';
-import { parseDate, BANKS_MAPPING, byDate, moveToNextBusinessDay, COMPANIES, getLatestCloseBefore, calcResgAplicTotal, checkResgateSaldo, ResgCheck } from '../utils/finance';
+import { parseDate, BANKS_MAPPING, byDate, moveToNextBusinessDay, COMPANIES, getLatestCloseBefore, calcResgAplicTotal, checkResgateSaldo, ResgCheck, calcAplicSaldoImportado, calcResgAplicByFund } from '../utils/finance';
 import { Calculator, AlertTriangle, Trash2, ArrowLeftRight } from 'lucide-react';
 import { MovimentosModal, useMovimentosTransf, deltasDe, siglaCia as siglaMov, type MovimentoTransf } from './MovimentosTransf';
 
@@ -755,42 +755,62 @@ export const FluxoCaixaDiario: React.FC<FluxoCaixaDiarioProps> = ({
           return out;
       }, [transactions, dfcManualValues]);
 
-      // Aviso DIA A DIA: em cada dia em que o saldo da empresa fica negativo, diz
-      // quanto resgatar NAQUELE dia. Um resgate feito num dia também cobre os
-      // dias seguintes, então cada aviso pede só o que falta além do já sugerido.
+      // Aviso DIA A DIA POR CONTA BANCÁRIA: em cada dia em que o SD Final de um
+      // banco fica negativo, diz quanto resgatar NAQUELE dia para essa conta.
+      // Não compensa com saldo de outro banco da mesma empresa (regra da
+      // tesouraria: cobre sempre com resgate do CDB Banestes ou do Fundo BTG,
+      // não com transferência entre bancos). Um resgate num dia também cobre os
+      // dias seguintes da mesma conta, então cada aviso pede só o que falta.
+      // O disponível de cada fundo é o mesmo da consulta prévia/bloqueio do
+      // resgate (saldo importado − resgates já lançados no FC Diário).
       const negativeWarnings = useMemo(() => {
-          const warnings: { companyId: string; companyName: string; date: string; deficit: number; aplicacaoDisponivel: number; necessidade: number; acumulado: number; }[] = [];
+          const warnings: { companyId: string; companyName: string; bankId: string; date: string; deficit: number; aplicacaoDisponivel: number; necessidade: number; acumulado: number; fundo: 'btg' | 'banestes' | null; dispFundo: number; }[] = [];
           const minTime = latestImportedDateISO
               ? (() => { const [y, m, d] = latestImportedDateISO.split('-').map(Number); return new Date(y, m - 1, d).getTime(); })()
               : null;
           structuredData.forEach(s => {
-              // Posição em aplicações MENOS o que já foi resgatado no FC Diário
-              // (e mais o que já foi aplicado) — não sugere resgatar 2x.
-              const cid = String(s.entity.id).replace(/^0+(?=\d)/, '');
-              const dispInicial = (cid in aplicAtualPorEmpresa ? aplicAtualPorEmpresa[cid] : (latestApplicationSnapshot?.porEmpresa[s.entity.id] || 0))
-                  - calcResgAplicTotal(s.entity.id, dfcManualValues || {});
-              let coberto = 0;   // déficit já coberto pelos avisos de dias anteriores
+              const imp = calcAplicSaldoImportado(transactions, s.entity.id);
+              const lanc = calcResgAplicByFund(s.entity.id, dfcManualValues || {});
+              // Disponível por fundo, consumido à medida que os avisos sugerem resgates.
+              const disp = { btg: imp.btg - lanc.btg, banestes: imp.banestes - lanc.banestes };
+              const coberto: Record<string, number> = {};   // por banco: déficit já coberto antes
               displayDates.forEach((date, i) => {
                   if (!isVisibleIdx(i)) return;
                   if (minTime !== null && parseDate(date) < minTime) return; // dia anterior ao último extrato importado — ignora
-                  const sdFinal = s.days[i]?.sdFinal;
-                  if (typeof sdFinal === 'number' && sdFinal < -0.5) {
+                  (s.banks || []).forEach(b => {
+                      const bankId = b.bank.id;
+                      const sdFinal = b.days[i]?.sdFinal;
+                      if (typeof sdFinal !== 'number' || sdFinal >= -0.5) return;
                       const deficit = Math.abs(sdFinal);
-                      if (deficit <= coberto + 0.5) return;            // já coberto pelo resgate sugerido antes
-                      const necessidade = deficit - coberto;
+                      const jaCoberto = coberto[bankId] || 0;
+                      if (deficit <= jaCoberto + 0.5) return;           // já coberto pelo resgate sugerido antes
+                      const necessidade = deficit - jaCoberto;
+                      // Fundo sugerido: o "próprio" da conta primeiro (Banestes → CDB
+                      // Banestes; demais → Fundo BTG); se não cobre, o que cobrir; se
+                      // nenhum cobre sozinho, o de maior saldo.
+                      const ordem: ('btg' | 'banestes')[] = bankId === 'BANESTES' ? ['banestes', 'btg'] : ['btg', 'banestes'];
+                      const livre = (f: 'btg' | 'banestes') => Math.max(0, disp[f]);
+                      let fundo: 'btg' | 'banestes' | null = ordem.find(f => livre(f) >= necessidade - 0.5) ?? null;
+                      if (!fundo) {
+                          const maior = ordem.reduce((x, y) => (livre(y) > livre(x) ? y : x));
+                          fundo = livre(maior) > 0.5 ? maior : null;
+                      }
+                      const dispFundo = fundo ? livre(fundo) : 0;
                       warnings.push({
-                          companyId: s.entity.id, companyName: s.entity.name, date,
+                          companyId: s.entity.id, companyName: s.entity.name, bankId, date,
                           deficit, necessidade, acumulado: deficit,
-                          aplicacaoDisponivel: dispInicial - coberto,
+                          aplicacaoDisponivel: livre('btg') + livre('banestes'),
+                          fundo, dispFundo,
                       });
-                      coberto = deficit;
-                  }
+                      if (fundo) disp[fundo] -= Math.min(necessidade, dispFundo);
+                      coberto[bankId] = deficit;
+                  });
               });
           });
           warnings.sort((a, b) => parseDate(a.date) - parseDate(b.date) || a.companyName.localeCompare(b.companyName));
           return warnings;
           // eslint-disable-next-line react-hooks/exhaustive-deps
-      }, [structuredData, displayDates, hideBeforeDate, latestApplicationSnapshot, aplicAtualPorEmpresa, latestImportedDateISO, dfcManualValues]);
+      }, [structuredData, displayDates, hideBeforeDate, transactions, latestImportedDateISO, dfcManualValues]);
 
       // Publica a NECESSIDADE TOTAL de resgate do período (soma dos avisos), para o
       // Demonstrativo mostrar no 1º dia da DFC.
@@ -987,22 +1007,25 @@ export const FluxoCaixaDiario: React.FC<FluxoCaixaDiarioProps> = ({
                      <div className="space-y-1.5">
                          {negativeWarnings.map((w, i) => {
                              const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 0, maximumFractionDigits: 0 });
-                             const cobre = w.aplicacaoDisponivel >= w.necessidade;
                              const mais = w.necessidade < w.deficit - 0.5;   // já houve aviso antes para esta empresa
                              return (
                                  <div key={`${w.companyId}_${w.date}_${i}`} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 bg-slate-900/50 rounded px-2 py-1.5">
                                      <span className="text-slate-300">
-                                         <span className="font-medium text-slate-100">{w.companyName}</span> em {w.date}:
-                                         {' '}saldo do dia negativo de <span className="text-red-400 font-medium">{brl(w.deficit)}</span>
+                                         <span className="font-medium text-slate-100">{w.companyName} › {w.bankId}</span> em {w.date}:
+                                         {' '}saldo da conta negativo de <span className="text-red-400 font-medium">{brl(w.deficit)}</span>
                                      </span>
-                                     {w.aplicacaoDisponivel > 0.5 ? (
-                                         <span className={cobre ? 'text-emerald-400' : 'text-amber-400'}>
-                                             {cobre
-                                                 ? `→ Resgatar ${mais ? 'mais ' : ''}${brl(w.necessidade)} neste dia (disponível em aplicação ${brl(w.aplicacaoDisponivel)})`
-                                                 : `→ Resgatar ${brl(w.aplicacaoDisponivel)} neste dia (todo o disponível) — falta aporte/mútuo de ${brl(w.necessidade - w.aplicacaoDisponivel)}`}
-                                         </span>
-                                     ) : (
-                                         <span className="text-orange-400">→ Sem saldo em aplicações — aporte/mútuo de {brl(w.necessidade)} neste dia</span>
+                                     {w.fundo ? (() => {
+                                         const nomeFundo = w.fundo === 'banestes' ? 'CDB Banestes' : 'Fundo BTG';
+                                         const cobreFundo = w.dispFundo >= w.necessidade - 0.5;
+                                         return (
+                                             <span className={cobreFundo ? 'text-emerald-400' : 'text-amber-400'}>
+                                                 {cobreFundo
+                                                     ? `→ Resgatar ${mais ? 'mais ' : ''}${brl(w.necessidade)} do ${nomeFundo} neste dia (disponível ${brl(w.dispFundo)})`
+                                                     : `→ Resgatar ${brl(w.dispFundo)} do ${nomeFundo} neste dia (todo o disponível) — falta aporte/mútuo de ${brl(w.necessidade - w.dispFundo)}`}
+                                             </span>
+                                         );
+                                     })() : (
+                                         <span className="text-orange-400">→ Sem saldo no CDB Banestes nem no Fundo BTG — aporte/mútuo de {brl(w.necessidade)} neste dia</span>
                                      )}
                                  </div>
                              );
