@@ -11,7 +11,7 @@ import { detectBank } from '../engines/bankExtratoDetector';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 import { Transaction, TransactionType, ManualValues } from '../types';
-import { parseDate, BANKS_MAPPING, byDate, moveToNextBusinessDay, COMPANIES, getLatestCloseBefore, calcResgAplicTotal, checkResgateSaldo, ResgCheck, calcAplicSaldoImportado, calcResgAplicByFund } from '../utils/finance';
+import { parseDate, BANKS_MAPPING, byDate, moveToNextBusinessDay, COMPANIES, calcResgAplicTotal, checkResgateSaldo, ResgCheck, calcAplicSaldoImportado, calcResgAplicByFund } from '../utils/finance';
 import { Calculator, AlertTriangle, Trash2, ArrowLeftRight } from 'lucide-react';
 import { MovimentosModal, useMovimentosTransf, deltasDe, siglaCia as siglaMov, type MovimentoTransf } from './MovimentosTransf';
 
@@ -168,10 +168,8 @@ export const FluxoCaixaDiario: React.FC<FluxoCaixaDiarioProps> = ({
 
       // As colunas vêm SÓ das datas de Pagamento/Recebimento (previsto
       // importado) — o saldo do extrato NÃO cria uma coluna própria pro seu
-      // dia; ele alimenta o Saldo Inicial do primeiro dia do previsto via
-      // encadeamento (getLatestCloseBefore, mais abaixo). Ex.: extrato de
-      // 24/07 + previsto a partir de 27/07 → 24/07 nunca vira coluna, mas
-      // seu saldo chega em 27/07 do mesmo jeito.
+      // dia; ele alimenta o SD Inicial do dia útil seguinte (D+1). Ex.: extrato
+      // de 24/07 → SD Inicial de 27/07. Banco sem extrato no 1º dia começa zerado.
       const allDates = (Array.from(new Set(adjustedTransactions.map(t => t.date))) as string[]).sort(byDate);
 
       // Chegou previsto de uma semana nova (última data mudou)? Período escolhido
@@ -443,18 +441,12 @@ export const FluxoCaixaDiario: React.FC<FluxoCaixaDiarioProps> = ({
 
       // Helper to calculate Row Data on the fly
       const calculateRowData = (storageId: string, compId: string, bankId: string | null) => {
-          // Saldo de abertura do PRIMEIRO dia exibido: herda o fechamento REAL
-          // mais recente conhecido (extrato importado), não importa a quantos
-          // dias de distância — se o previsto começa numa terça mas o último
-          // extrato é de uma sexta anterior, o saldo vem de lá mesmo assim.
-          // Se depois for importado o previsto de um dia ainda mais cedo
-          // (ex.: um dia esquecido), o primeiro dia exibido muda e essa busca
-          // recalcula sozinha a partir da nova data.
-          const firstDate = displayDates[0];
-          const prevClose = firstDate ? getLatestCloseBefore(storageId, firstDate, dfcManualValues || {}) : undefined;
-          let currentBalance = (prevClose !== undefined && !Number.isNaN(prevClose))
-            ? prevClose
-            : (dfcManualValues?.[`sim_start_${storageId}`] || 0);
+          // Saldo de abertura do PRIMEIRO dia exibido: SÓ o extrato importado
+          // (ou o valor digitado) daquele dia — sim_sd_ini, tratado abaixo.
+          // Sem extrato, o banco começa ZERADO: não herda fechamento de dias
+          // anteriores (extratos velhos/saldos simulados de outra semana).
+          // Do 2º dia em diante segue encadeando o SD Final do dia anterior.
+          let currentBalance = 0;
 
           // Data do dia exibido ANTERIOR (para buscar o fechamento real dele).
           let prevDisplayISO: string | null = null;
