@@ -384,8 +384,8 @@ export function getAllExtractDates(manualValues: Record<string, number>): string
  */
 /**
  * SD Inicial CONSOLIDADO de um dia, pela MESMA regra do 1º dia do FC Diário:
- * por empresa e banco → SD Inicial digitado/importado do dia; senão o último
- * fechamento real (extrato) anterior ao dia; senão o saldo de partida.
+ * por empresa e banco → SD Inicial do extrato importado (ou digitado) do dia;
+ * banco sem extrato conta zero.
  */
 export function calcSaldoInicialDoDia(companyIds: string[], dateBR: string, manualValues: Record<string, number>): number {
   const mv = manualValues ?? {};
@@ -393,10 +393,10 @@ export function calcSaldoInicialDoDia(companyIds: string[], dateBR: string, manu
   for (const c of companyIds) {
     for (const b of BANKS_MAPPING[c] ?? []) {
       const storageId = `${c}_${b.id}`;
+      // Só extrato importado/digitado do dia; sem ele o banco conta ZERO
+      // (mesma regra do 1º dia do FC Diário — não herda fechamento antigo).
       const manual = mv[`sim_sd_ini_${storageId}_${dateBR}`];
-      if (manual !== undefined && !Number.isNaN(Number(manual))) { total += Number(manual) || 0; continue; }
-      const prev = getLatestCloseBefore(storageId, dateBR, mv);
-      total += prev !== undefined && !Number.isNaN(prev) ? Number(prev) : (Number(mv[`sim_start_${storageId}`]) || 0);
+      if (manual !== undefined && !Number.isNaN(Number(manual))) total += Number(manual) || 0;
     }
   }
   return total;
