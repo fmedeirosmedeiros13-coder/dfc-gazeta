@@ -2491,63 +2491,71 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
 
           </div>
           
-          {/* TOOLBAR ORIGINAL RESTAURADA */}
-          <div className={`p-4 border-b flex justify-between items-center ${
+          {/* TOOLBAR — nome da aba (com nº de linhas embaixo) à esquerda; botões
+              numa grade com TODOS do mesmo tamanho (altura e largura). Pagamentos:
+              6 botões = 2 linhas de 3. Demais abas: 4 botões = 2×2; Calendário: 3+2. */}
+          {(() => {
+              const BTN = 'h-8 w-full px-3 inline-flex items-center justify-center gap-1.5 rounded border text-xs font-bold whitespace-nowrap transition-colors shadow-sm';
+              const nBtns = 4 + (activeTab === 'PAGAMENTOS' ? 2 : 0) + (activeTab === 'CALENDARIO' ? 1 : 0);
+              const cols = nBtns === 4 ? 2 : 3;
+              return (
+          <div className={`px-4 py-3 border-b flex flex-wrap items-center gap-x-6 gap-y-3 ${
             activeTab === 'PAGAMENTOS' ? 'bg-red-900/20 border-red-900/30' : 
             activeTab === 'RECEBIMENTOS' ? 'bg-emerald-900/20 border-emerald-900/30' : 
             activeTab === 'CALENDARIO' ? 'bg-purple-900/20 border-purple-900/30' :
             activeTab === 'TIPO_FLUXO' ? 'bg-orange-900/20 border-orange-900/30' :
             'bg-blue-900/20 border-blue-900/30'
           }`}>
-            <h3 className={`font-bold ${
-               activeTab === 'PAGAMENTOS' ? 'text-red-400' : 
-               activeTab === 'RECEBIMENTOS' ? 'text-emerald-400' : 
-               activeTab === 'CALENDARIO' ? 'text-purple-400' :
-               activeTab === 'TIPO_FLUXO' ? 'text-orange-400' :
-               'text-blue-400'
-            }`}>
-              {activeTab.replace('_', ' ')}
-            </h3>
-            <div className="flex items-center gap-3">
-              <span className="text-xs font-semibold px-2 py-1 bg-slate-800 rounded border border-slate-700 text-slate-300">{lancamentosFiltrados.length} linhas</span>
-              
+            <div className="flex flex-col justify-center pl-1 shrink-0">
+              <h3 className={`text-base font-extrabold tracking-wider leading-tight whitespace-nowrap ${
+                 activeTab === 'PAGAMENTOS' ? 'text-red-400' : 
+                 activeTab === 'RECEBIMENTOS' ? 'text-emerald-400' : 
+                 activeTab === 'CALENDARIO' ? 'text-purple-400' :
+                 activeTab === 'TIPO_FLUXO' ? 'text-orange-400' :
+                 'text-blue-400'
+              }`}>
+                {({ PAGAMENTOS: 'PAGAMENTOS', RECEBIMENTOS: 'RECEBIMENTOS', APLICACOES: 'APLICAÇÕES', CALENDARIO: 'CALENDÁRIO', TIPO_FLUXO: 'TIPO DE FLUXO' } as Record<TabType, string>)[activeTab]}
+              </h3>
+              <span className="text-[11px] font-semibold text-slate-400 mt-0.5">{lancamentosFiltrados.length.toLocaleString('pt-BR')} linhas</span>
+            </div>
+            <div className="ml-auto grid gap-2" style={{ gridTemplateColumns: `repeat(${cols}, 168px)` }}>
               {activeTab === 'PAGAMENTOS' && (
                   <button onClick={() => pagtoDiaInputRef.current?.click()}
                     title='Importe a planilha "Pagamento do dia seguinte": confere por empresa com o previsto do dia e iguala onde o previsto estiver menor'
-                    className="flex items-center gap-2 px-3 py-1 bg-amber-500 hover:bg-amber-400 text-slate-900 border border-amber-500 rounded text-xs font-bold transition-colors shadow-sm">
-                    <Scale className="w-3 h-3" /> Pagamento do Dia
+                    className={`${BTN} bg-amber-500 hover:bg-amber-400 text-slate-900 border-amber-500`}>
+                    <Scale className="w-3.5 h-3.5" /> Pagamento do Dia
                   </button>
               )}
               {activeTab === 'PAGAMENTOS' && (
                   <button onClick={() => setRelatorioMensalAberto(true)}
                     title="Real × Previsto — consolidado mensal das conferências do Pagamento do Dia"
-                    className="flex items-center gap-2 px-3 py-1 bg-slate-800 hover:bg-slate-700 border border-amber-500/60 text-amber-300 rounded text-xs font-bold transition-colors shadow-sm">
-                    <CalendarDays className="w-3 h-3" /> Relatório Mensal
+                    className={`${BTN} bg-slate-800 hover:bg-slate-700 border-amber-500/60 text-amber-300`}>
+                    <CalendarDays className="w-3.5 h-3.5" /> Relatório Mensal
                   </button>
               )}
-
               {activeTab === 'CALENDARIO' && (
-                  <button onClick={handleCheckAndGenerate} className="flex items-center gap-2 px-3 py-1 bg-purple-600 hover:bg-purple-700 text-white border border-purple-600 rounded text-xs font-bold transition-colors shadow-sm">
-                    <RefreshCw className="w-3 h-3" /> Verificar & Gerar
+                  <button onClick={handleCheckAndGenerate} className={`${BTN} bg-purple-600 hover:bg-purple-700 text-white border-purple-600`}>
+                    <RefreshCw className="w-3.5 h-3.5" /> Verificar & Gerar
                   </button>
               )}
-              
-              <button onClick={handleInitiateClear} className="flex items-center gap-2 px-3 py-1 bg-slate-800 hover:bg-red-900/30 border border-red-900/30 text-red-400 rounded text-xs font-bold transition-colors shadow-sm">
-                <Trash2 className="w-3 h-3" /> Limpar
+              <button onClick={exportarExcel} title="Exporta as linhas da aba (respeitando os filtros) para Excel"
+                className={`${BTN} bg-emerald-700 hover:bg-emerald-600 border-emerald-600 text-white`}>
+                <Download className="w-3.5 h-3.5" /> Exportar Excel
               </button>
               {/* Botão "Modelo" removido — quando precisar de um modelo, o usuário pede direto no chat. */}
-              <button onClick={() => setIsPasteModalOpen(true)} className={`flex items-center gap-2 px-3 py-1 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 rounded text-xs font-bold transition-colors shadow-sm`}>
-                <Upload className="w-3 h-3" /> Colar Planilha
+              <button onClick={() => setIsPasteModalOpen(true)} className={`${BTN} bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300`}>
+                <Upload className="w-3.5 h-3.5" /> Colar Planilha
               </button>
-              <button onClick={() => fileInputRef.current?.click()} className="flex items-center gap-2 px-3 py-1 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 rounded text-xs font-bold transition-colors shadow-sm">
-                <Upload className="w-3 h-3" /> Importar CSV/Excel
+              <button onClick={() => fileInputRef.current?.click()} className={`${BTN} bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300`}>
+                <Upload className="w-3.5 h-3.5" /> Importar CSV/Excel
               </button>
-              <button onClick={exportarExcel} title="Exporta as linhas da aba (respeitando os filtros) para Excel"
-                className="flex items-center gap-2 px-3 py-1 bg-emerald-700 hover:bg-emerald-600 border border-emerald-600 text-white rounded text-xs font-bold transition-colors shadow-sm">
-                <Download className="w-3 h-3" /> Exportar Excel
+              <button onClick={handleInitiateClear} className={`${BTN} bg-slate-800 hover:bg-red-900/30 border-red-900/40 text-red-400`}>
+                <Trash2 className="w-3.5 h-3.5" /> Limpar
               </button>
             </div>
           </div>
+              );
+          })()}
 
           {activeTab === 'APLICACOES' && applicationSnapshots.length > 0 && (
             <div className="px-4 pb-4 min-w-0">
