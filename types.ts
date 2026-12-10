@@ -127,6 +127,10 @@ export interface Transaction {
   // Em um PAYABLE gerado pelo Calendário: id da obrigação recorrente que o originou.
   // Usado para reconciliar (remover o gerado quando o pagamento real é importado).
   generatedFromCalendarId?: string;
+
+  // Em um PAYABLE: ajuste lançado pela conferência do "Pagamento do dia seguinte"
+  // (diferença quando o previsto da empresa no dia ficou menor que o pagamento real).
+  ajustePagtoDia?: boolean;
 }
 
 export interface FinancialSummary {

@@ -1,6 +1,6 @@
 import React, { useState, useRef, useMemo } from 'react';
 import { Transaction, TransactionType } from '../types';
-import { Plus, ArrowDownCircle, ArrowUpCircle, Briefcase, Upload, AlertTriangle, X, Check, CalendarDays, GitMerge, FileDown, RefreshCw, Pencil, Filter, Trash2, Download, Copy } from 'lucide-react';
+import { Plus, ArrowDownCircle, ArrowUpCircle, Briefcase, Upload, AlertTriangle, X, Check, CalendarDays, GitMerge, FileDown, RefreshCw, Pencil, Filter, Trash2, Download, Copy, Scale } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { Lancamentos } from './Lancamentos';
 import { MultiSelect } from './MultiSelect';
@@ -11,6 +11,10 @@ import { resolveCompanyFromCCPadrao } from '../utils/ccPadraoDePara';
 import { COMPANIES } from '../utils/finance';
 import { ApplicationEvolutionPanel } from './ApplicationEvolutionPanel';
 import { BackupRestore } from './BackupRestore';
+import { PagamentoDoDiaModal } from './PagamentoDoDiaModal';
+import { RelatorioPagtoDiaMensal } from './RelatorioPagtoDiaMensal';
+import { usePagtoDiaHistorico } from '../hooks/usePagtoDiaHistorico';
+import { lerPlanilhaPagamentoDoDia, confrontarPagamentoDoDia, montarAjustesPagamentoDoDia, type ResultadoConfronto } from '../utils/pagamentoDoDia';
 
 interface GestaoLancamentosProps {
   transactions: Transaction[];
@@ -21,6 +25,8 @@ interface GestaoLancamentosProps {
   onDeleteTransactions?: (ids: string[]) => void;
   onClearTransactions: (type: TransactionType) => void;
   onUpdateTransaction?: (t: Transaction) => void;
+  /** Conferência do Pagamento do Dia: remove os ajustes anteriores do dia e grava os novos. */
+  onApplyAjustePagtoDia?: (removeIds: string[], add: Transaction[], resumo: string) => void;
   /** Histórico de posições das Aplicações Financeiras (uma por importação/mês). */
   applicationSnapshots?: import('../hooks/useApplicationSnapshots').ApplicationSnapshot[];
 }
@@ -49,7 +55,7 @@ const normalizeManualDate = (raw: string): string => {
   return t;
 };
 
-export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactions, onAddTransaction, onImportTransactions, onDeleteTransaction, onDeleteTransactions, onClearTransactions, onUpdateTransaction, applicationSnapshots = [] }) => {
+export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactions, onAddTransaction, onImportTransactions, onDeleteTransaction, onDeleteTransactions, onClearTransactions, onUpdateTransaction, onApplyAjustePagtoDia, applicationSnapshots = [] }) => {
   // Estado do Formulário (Abas)
   const [activeTab, setActiveTab] = useState<TabType>('PAGAMENTOS');
   
@@ -119,6 +125,10 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
   // cria um NOVO registro (a origem fica intacta).
   const [cloneFrom, setCloneFrom] = useState<Transaction | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const pagtoDiaInputRef = useRef<HTMLInputElement>(null);
+  const [pagtoDia, setPagtoDia] = useState<{ arquivo: string; resultado: ResultadoConfronto } | null>(null);
+  const [relatorioMensalAberto, setRelatorioMensalAberto] = useState(false);
+  const pagtoDiaHistorico = usePagtoDiaHistorico();
 
   // --- STATES MATCHING EXCEL COLUMNS EXACTLY ---
   const [dtPrevPagt, setDtPrevPagt] = useState(''); 
@@ -552,6 +562,43 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
       }
       
       if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  // ── Pagamento do Dia ─────────────────────────────────────────────────────
+  // Planilha "Pagamento do dia seguinte" (aba DADOS): confronta por empresa com
+  // o previsto do dia e iguala onde o previsto ficou menor (utils/pagamentoDoDia.ts).
+  const handlePagtoDiaUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      if (pagtoDiaInputRef.current) pagtoDiaInputRef.current.value = '';
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = ev => {
+          try {
+              const wb = XLSX.read(new Uint8Array(ev.target?.result as ArrayBuffer), { type: 'array' });
+              const leitura = lerPlanilhaPagamentoDoDia(wb);
+              if (leitura.erro) { alert(leitura.erro); return; }
+              const resultado = confrontarPagamentoDoDia(transactions, leitura.linhas);
+              setPagtoDia({ arquivo: `${file.name} (aba ${leitura.aba}, ${leitura.linhas.length} títulos)`, resultado });
+              // Guarda o confronto do dia (previsto original × realizado) para o
+              // Relatório Mensal. Reimportar o mesmo dia substitui o registro.
+              pagtoDiaHistorico.salvar(resultado, file.name);
+          } catch (err) {
+              alert('Não foi possível ler a planilha do Pagamento do Dia.');
+              console.error(err);
+          }
+      };
+      reader.readAsArrayBuffer(file);
+  };
+
+  const aplicarPagtoDia = () => {
+      if (!pagtoDia) return;
+      const { resultado } = pagtoDia;
+      const novos = montarAjustesPagamentoDoDia(resultado);
+      const resumo = `Pagamento do Dia ${resultado.datas.join(', ')}: ${novos.length} ajuste(s) +${formatCurrency(novos.reduce((a, t) => a + t.value, 0))}`
+          + (resultado.ajustesAnterioresIds.length ? `; ${resultado.ajustesAnterioresIds.length} ajuste(s) anterior(es) substituído(s)` : '');
+      if (onApplyAjustePagtoDia) onApplyAjustePagtoDia(resultado.ajustesAnterioresIds, novos, resumo);
+      else { resultado.ajustesAnterioresIds.forEach(id => onDeleteTransaction(id)); novos.forEach(t => onAddTransaction(t)); }
+      setPagtoDia(null);
   };
 
   const processCSV = (text: string) => {
@@ -1699,7 +1746,7 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
       const lista = lancamentosFiltrados;
       if (!lista.length) { alert('Não há linhas para exportar com os filtros atuais.'); return; }
       const num = (v: unknown) => Math.round((Number(v) || 0) * 100) / 100;
-      const origem = (t: Transaction) => t.generatedFromCalendarId ? 'Calendário' : 'TOTVS / manual';
+      const origem = (t: Transaction) => t.generatedFromCalendarId ? 'Calendário' : t.ajustePagtoDia ? 'Ajuste Pagamento do Dia' : 'TOTVS / manual';
       let linhas: Record<string, unknown>[];
       let nomeAba: string;
       if (activeTab === 'PAGAMENTOS') {
@@ -1838,6 +1885,13 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
   return (
     <div className="flex flex-col h-[calc(100vh-140px)] gap-6 relative">
       <input type="file" accept=".csv,.txt,.xls,.xlsx" ref={fileInputRef} onChange={handleFileUpload} className="hidden" />
+      <input type="file" accept=".xls,.xlsx" ref={pagtoDiaInputRef} onChange={handlePagtoDiaUpload} className="hidden" />
+      {pagtoDia && (
+          <PagamentoDoDiaModal arquivo={pagtoDia.arquivo} resultado={pagtoDia.resultado} onAplicar={aplicarPagtoDia} onFechar={() => setPagtoDia(null)} />
+      )}
+      {relatorioMensalAberto && (
+          <RelatorioPagtoDiaMensal registros={pagtoDiaHistorico.registros} onExcluirDia={pagtoDiaHistorico.excluir} onFechar={() => setRelatorioMensalAberto(false)} />
+      )}
 
       {/* Confirmation Modal Overlay */}
       {isConfirmingClear && (
@@ -2457,6 +2511,21 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
             <div className="flex items-center gap-3">
               <span className="text-xs font-semibold px-2 py-1 bg-slate-800 rounded border border-slate-700 text-slate-300">{lancamentosFiltrados.length} linhas</span>
               
+              {activeTab === 'PAGAMENTOS' && (
+                  <button onClick={() => pagtoDiaInputRef.current?.click()}
+                    title='Importe a planilha "Pagamento do dia seguinte": confere por empresa com o previsto do dia e iguala onde o previsto estiver menor'
+                    className="flex items-center gap-2 px-3 py-1 bg-amber-500 hover:bg-amber-400 text-slate-900 border border-amber-500 rounded text-xs font-bold transition-colors shadow-sm">
+                    <Scale className="w-3 h-3" /> Pagamento do Dia
+                  </button>
+              )}
+              {activeTab === 'PAGAMENTOS' && (
+                  <button onClick={() => setRelatorioMensalAberto(true)}
+                    title="Real × Previsto — consolidado mensal das conferências do Pagamento do Dia"
+                    className="flex items-center gap-2 px-3 py-1 bg-slate-800 hover:bg-slate-700 border border-amber-500/60 text-amber-300 rounded text-xs font-bold transition-colors shadow-sm">
+                    <CalendarDays className="w-3 h-3" /> Relatório Mensal
+                  </button>
+              )}
+
               {activeTab === 'CALENDARIO' && (
                   <button onClick={handleCheckAndGenerate} className="flex items-center gap-2 px-3 py-1 bg-purple-600 hover:bg-purple-700 text-white border border-purple-600 rounded text-xs font-bold transition-colors shadow-sm">
                     <RefreshCw className="w-3 h-3" /> Verificar & Gerar

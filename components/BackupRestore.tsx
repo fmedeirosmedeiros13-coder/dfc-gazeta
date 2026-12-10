@@ -9,7 +9,7 @@ import { DB_NAME, DB_VERSION, ensureAllStores } from '../utils/idb';
 // preferências de tela) e permite restaurar depois — no mesmo computador ou em
 // outro. Restaurar SUBSTITUI os dados atuais pelos do arquivo.
 
-const STORES = ['transactions', 'realized', 'manual-values', 'snapshots', 'previsto-periods', 'realizado-periods', 'application-positions', 'audit-log'];
+const STORES = ['transactions', 'realized', 'manual-values', 'snapshots', 'previsto-periods', 'realizado-periods', 'application-positions', 'audit-log', 'pagto-dia-historico'];
 const LS_PREFIX = 'fc_';   // preferências do FC Diário (período, "Ocultar antes de"…)
 const FORMATO = 'dfc-gazeta-backup';
 

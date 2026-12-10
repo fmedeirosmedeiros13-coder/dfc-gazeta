@@ -173,7 +173,7 @@ export const Lancamentos: React.FC<LancamentosProps> = ({ transactions, onEdit, 
       if (t.type === TransactionType.PAYABLE) {
           return (
             <>
-              <td className="px-2 py-2 border-r border-slate-800/50 text-slate-300 whitespace-nowrap" style={t.generatedFromCalendarId ? { boxShadow: 'inset 4px 0 0 #fbbf24' } : undefined}>{t.date}{t.generatedFromCalendarId && <span className="ml-1.5 px-1 rounded text-[9px] font-bold bg-amber-400 text-slate-900 align-middle" title="Gerado pelo Calendário">CAL</span>}</td>
+              <td className="px-2 py-2 border-r border-slate-800/50 text-slate-300 whitespace-nowrap" style={t.generatedFromCalendarId ? { boxShadow: 'inset 4px 0 0 #fbbf24' } : undefined}>{t.date}{t.generatedFromCalendarId && <span className="ml-1.5 px-1 rounded text-[9px] font-bold bg-amber-400 text-slate-900 align-middle" title="Gerado pelo Calendário">CAL</span>}{t.ajustePagtoDia && <span className="ml-1.5 px-1 rounded text-[9px] font-bold bg-orange-400 text-slate-900 align-middle" title="Ajuste do Pagamento do Dia (previsto da empresa estava menor)">AJ</span>}</td>
               <td className="px-2 py-2 border-r border-slate-800/50 text-center text-slate-300">{t.companyCode}</td>
               <td className="px-2 py-2 border-r border-slate-800/50 text-center text-slate-300">{t.supplierCode}</td>
               <td className="px-2 py-2 border-r border-slate-800/50 font-medium truncate max-w-[200px] text-slate-300" title={t.supplier}>{t.supplier}</td>

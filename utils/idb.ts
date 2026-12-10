@@ -6,7 +6,7 @@
 // recarregar a página. Agora todos usam esta versão e criam todas as tabelas.
 
 export const DB_NAME = 'dfc-gazeta';
-export const DB_VERSION = 6;
+export const DB_VERSION = 7;   // 7: + 'pagto-dia-historico' (conferência do Pagamento do Dia)
 
 /** Cria qualquer tabela (store) que ainda não exista. Não mexe nas existentes. */
 export function ensureAllStores(db: IDBDatabase): void {
@@ -17,7 +17,7 @@ export function ensureAllStores(db: IDBDatabase): void {
     const st = db.createObjectStore('snapshots', { keyPath: 'id' });
     st.createIndex('capturedAt', 'capturedAt');
   }
-  for (const s of ['previsto-periods', 'realizado-periods', 'application-positions']) {
+  for (const s of ['previsto-periods', 'realizado-periods', 'application-positions', 'pagto-dia-historico']) {
     if (!db.objectStoreNames.contains(s)) db.createObjectStore(s, { keyPath: 'id' });
   }
   if (!db.objectStoreNames.contains('audit-log')) {
