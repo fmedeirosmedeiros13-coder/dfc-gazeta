@@ -298,7 +298,7 @@ export const FluxoCaixaDiario: React.FC<FluxoCaixaDiarioProps> = ({
                           result.balances.push({ bankId: 'CEF', companyId: r.balance.companyId, saldo: r.balance.saldo, dateISO: r.dateISO });
                       }
                       if (r.cnpjNaoMapeado) result.skippedAccounts.push(r.cnpjNaoMapeado);
-                      if (r.precisaExemploComMovimento) result.precisaExemplo.push(`${file.name} (CEF com movimento — formato ainda não suportado)`);
+                      if (r.precisaExemploComMovimento) result.precisaExemplo.push(`${file.name} (CEF — saldo não encontrado no formato esperado)`);
                   } else if (bank === 'ITAU') {
                       const r = parseItauExtrato(fullText);
                       if (r.dateISO && r.balance) {
