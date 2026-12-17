@@ -129,8 +129,12 @@ export interface Transaction {
   generatedFromCalendarId?: string;
 
   // Em um PAYABLE: ajuste lançado pela conferência do "Pagamento do dia seguinte"
-  // (diferença quando o previsto da empresa no dia ficou menor que o pagamento real).
+  // (títulos que entraram ou subiram em relação ao previsto da empresa no dia).
   ajustePagtoDia?: boolean;
+
+  // Em um PAYABLE PREVISTO reduzido (ou zerado) pelo "Igualar" do Pagamento do Dia:
+  // valor original antes da redução. Reimportar a planilha do dia restaura este valor.
+  valorAntesPagtoDia?: number;
 }
 
 export interface FinancialSummary {

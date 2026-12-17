@@ -26,7 +26,7 @@ interface GestaoLancamentosProps {
   onClearTransactions: (type: TransactionType) => void;
   onUpdateTransaction?: (t: Transaction) => void;
   /** Conferência do Pagamento do Dia: remove os ajustes anteriores do dia e grava os novos. */
-  onApplyAjustePagtoDia?: (removeIds: string[], add: Transaction[], resumo: string) => void;
+  onApplyAjustePagtoDia?: (removeIds: string[], add: Transaction[], resumo: string, update?: Transaction[]) => void;
   /** Histórico de posições das Aplicações Financeiras (uma por importação/mês). */
   applicationSnapshots?: import('../hooks/useApplicationSnapshots').ApplicationSnapshot[];
 }
@@ -566,7 +566,8 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
 
   // ── Pagamento do Dia ─────────────────────────────────────────────────────
   // Planilha "Pagamento do dia seguinte" (aba DADOS): confronta por empresa com
-  // o previsto do dia e iguala onde o previsto ficou menor (utils/pagamentoDoDia.ts).
+  // o previsto do dia e, no "Igualar", deixa o previsto igual à planilha — seja ele
+  // menor ou maior (utils/pagamentoDoDia.ts).
   const handlePagtoDiaUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
       if (pagtoDiaInputRef.current) pagtoDiaInputRef.current.value = '';
@@ -593,11 +594,14 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
   const aplicarPagtoDia = () => {
       if (!pagtoDia) return;
       const { resultado } = pagtoDia;
-      const novos = montarAjustesPagamentoDoDia(resultado);
-      const resumo = `Pagamento do Dia ${resultado.datas.join(', ')}: ${novos.length} ajuste(s) +${formatCurrency(novos.reduce((a, t) => a + t.value, 0))}`
-          + (resultado.ajustesAnterioresIds.length ? `; ${resultado.ajustesAnterioresIds.length} ajuste(s) anterior(es) substituído(s)` : '');
-      if (onApplyAjustePagtoDia) onApplyAjustePagtoDia(resultado.ajustesAnterioresIds, novos, resumo);
-      else { resultado.ajustesAnterioresIds.forEach(id => onDeleteTransaction(id)); novos.forEach(t => onAddTransaction(t)); }
+      const { remover, adicionar, atualizar } = montarAjustesPagamentoDoDia(resultado, transactions);
+      const reduzidos = atualizar.filter(t => t.valorAntesPagtoDia != null).length;
+      const liquido = resultado.empresas.reduce((a, e) => a + e.ajuste, 0);
+      const resumo = `Pagamento do Dia ${resultado.datas.join(', ')}: previsto igualado à planilha (${liquido >= 0 ? '+' : ''}${formatCurrency(liquido)}); `
+          + `${adicionar.length} AJ PAGTO DIA, ${reduzidos} título(s) reduzido(s)/zerado(s)`
+          + (remover.length || resultado.reduzidosAnterioresIds.length ? '; ajustes anteriores do dia substituídos' : '');
+      if (onApplyAjustePagtoDia) onApplyAjustePagtoDia(remover, adicionar, resumo, atualizar);
+      else { remover.forEach(id => onDeleteTransaction(id)); atualizar.forEach(t => onUpdateTransaction?.(t)); adicionar.forEach(t => onAddTransaction(t)); }
       setPagtoDia(null);
   };
 
@@ -2521,7 +2525,7 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
             <div className="ml-auto grid gap-2" style={{ gridTemplateColumns: `repeat(${cols}, 168px)` }}>
               {activeTab === 'PAGAMENTOS' && (
                   <button onClick={() => pagtoDiaInputRef.current?.click()}
-                    title='Importe a planilha "Pagamento do dia seguinte": confere por empresa com o previsto do dia e iguala onde o previsto estiver menor'
+                    title='Importe a planilha "Pagamento do dia seguinte": confere por empresa com o previsto do dia e iguala o previsto ao valor da planilha (menor ou maior)'
                     className={`${BTN} bg-amber-500 hover:bg-amber-400 text-slate-900 border-amber-500`}>
                     <Scale className="w-3.5 h-3.5" /> Pagamento do Dia
                   </button>

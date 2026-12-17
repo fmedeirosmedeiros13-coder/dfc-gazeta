@@ -8,12 +8,20 @@
  * soma por EMPRESA e confronta com o Previsto (Contas a Pagar PREVISTO) que
  * está no DFC para o mesmo dia — o previsto importado na segunda.
  *
- * Regra (Fábio, dez/2026):
- *   • Previsto MENOR que o Pagamento do Dia → o sistema IGUALA, lançando a
- *     diferença como um ajuste ("AJ PAGTO DIA") na empresa/dia.
- *   • Previsto MAIOR ou igual → nada muda (só aparece na conferência).
+ * Regra (Fábio, dez/2026 — revisada em 14/12/2026):
+ *   • Previsto MENOR ou MAIOR que o Pagamento do Dia → ao clicar em "Igualar"
+ *     o previsto da empresa no dia passa a ser exatamente o da planilha,
+ *     título a título:
+ *       – título que SAIU (previsto e não veio na planilha) → zera;
+ *       – título que veio com valor MENOR → reduz para o valor da planilha;
+ *       – título que ENTROU ou veio com valor MAIOR → a diferença entra como
+ *         ajuste ("AJ PAGTO DIA") na empresa/dia.
+ *     O lançamento reduzido guarda o valor original em `valorAntesPagtoDia`
+ *     (nenhum valor fica negativo — o sinal é dado pelo tipo, ver toSignedValue).
+ *   • Diferença dentro da tolerância → nada muda (só aparece na conferência).
  *   • Reimportar a planilha do mesmo dia SUBSTITUI os ajustes anteriores
- *     daquele dia (o confronto é sempre contra o previsto original).
+ *     daquele dia: reduções são desfeitas e os AJ removidos (o confronto é
+ *     sempre contra o previsto original).
  *
  * O confronto é pelo DIA do pagamento (Prev Pagto da planilha × data do previsto
  * no DFC, ambos no dia útil). Dentro de cada empresa o sistema também mostra,
@@ -74,18 +82,35 @@ export interface ConfrontoEmpresa {
   previsto: number;     // Previsto da DFC (sem ajustes anteriores)
   pagtoDia: number;     // soma da planilha
   diferenca: number;    // pagtoDia − previsto
-  ajuste: number;       // > 0 só quando o previsto é menor
+  ajuste: number;       // = diferenca quando passa da tolerância (+ previsto menor, − previsto maior); 0 = confere
+  acrescimo: number;    // valor do lançamento AJ PAGTO DIA (títulos que entraram / subiram)
+  reducoes: ReducaoTitulo[];       // lançamentos do previsto que serão reduzidos/zerados
   titulos: number;      // nº de títulos na planilha
   porBanco: Record<string, number>;
   diferencas: DiferencaTitulo[];   // título a título, maior diferença primeiro
   titulosTodos: DiferencaTitulo[]; // TODOS os títulos do dia (previsto e/ou pagos) — histórico por fornecedor
 }
 
+/** Um lançamento do previsto que o "Igualar" reduz (ou zera). */
+export interface ReducaoTitulo {
+  id: string;
+  de: number;     // valor original
+  para: number;   // valor da planilha (0 = saiu)
+}
+
 export interface ResultadoConfronto {
   datas: string[];
   empresas: ConfrontoEmpresa[];
-  ajustesAnterioresIds: string[];   // ajustes já lançados nesses dias (serão substituídos)
+  ajustesAnterioresIds: string[];   // ajustes AJ já lançados nesses dias (serão substituídos)
   ajustesAnterioresValor: number;
+  reduzidosAnterioresIds: string[]; // lançamentos reduzidos antes nesses dias (voltam ao valor original)
+}
+
+/** O que o "Igualar" faz nos lançamentos. */
+export interface AplicacaoPagtoDia {
+  remover: string[];         // AJ PAGTO DIA anteriores
+  adicionar: Transaction[];  // novos AJ PAGTO DIA
+  atualizar: Transaction[];  // reduzidos agora e/ou restaurados ao valor original
 }
 
 const semAcento = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -205,18 +230,18 @@ export function confrontarPagamentoDoDia(transactions: Transaction[], linhas: Li
     let x = mapa.get(k);
     if (!x) {
       x = { data, empresa, nome: COMPANIES.find(c => c.id === empresa)?.name || `Empresa ${empresa}`,
-            previsto: 0, pagtoDia: 0, diferenca: 0, ajuste: 0, titulos: 0, porBanco: {}, diferencas: [], titulosTodos: [] };
+            previsto: 0, pagtoDia: 0, diferenca: 0, ajuste: 0, acrescimo: 0, reducoes: [], titulos: 0, porBanco: {}, diferencas: [], titulosTodos: [] };
       mapa.set(k, x);
     }
     return x;
   };
 
   // Título a título, por empresa/dia: valor previsto × valor do Pagamento do Dia.
-  type Tit = { fornecedor: string; fornecCodigo: string; titulo: string; previsto: number; pagtoDia: number; noPrevisto: boolean; naPlanilha: boolean; calendario: boolean };
+  type Tit = { fornecedor: string; fornecCodigo: string; titulo: string; previsto: number; pagtoDia: number; noPrevisto: boolean; naPlanilha: boolean; calendario: boolean; lancs: { id: string; valor: number }[] };
   const titulos = new Map<string, Map<string, Tit>>();
-  const tit = (grupo: string, k: string, base: Omit<Tit, 'previsto' | 'pagtoDia' | 'noPrevisto' | 'naPlanilha'>) => {
+  const tit = (grupo: string, k: string, base: Omit<Tit, 'previsto' | 'pagtoDia' | 'noPrevisto' | 'naPlanilha' | 'lancs'>) => {
     let g = titulos.get(grupo); if (!g) { g = new Map(); titulos.set(grupo, g); }
-    let x = g.get(k); if (!x) { x = { ...base, previsto: 0, pagtoDia: 0, noPrevisto: false, naPlanilha: false }; g.set(k, x); }
+    let x = g.get(k); if (!x) { x = { ...base, previsto: 0, pagtoDia: 0, noPrevisto: false, naPlanilha: false, lancs: [] }; g.set(k, x); }
     return x;
   };
 
@@ -232,14 +257,16 @@ export function confrontarPagamentoDoDia(transactions: Transaction[], linhas: Li
   });
 
   const ajustesAnteriores: Transaction[] = [];
+  const reduzidosAnteriores: string[] = [];
   transactions.forEach(t => {
     if (t.type !== TransactionType.PAYABLE || t.status !== 'PREVISTO') return;
     const d = diaUtil(t.date);
     if (!datasSet.has(d)) return;
     if (isAjuste(t)) { ajustesAnteriores.push(t); return; }   // confronto é contra o previsto ORIGINAL
+    if (t.valorAntesPagtoDia != null) reduzidosAnteriores.push(t.id);
     const emp = normCompanyCode(t.companyCode);
     if (!emp) return;
-    const v = Number(t.value) || 0;
+    const v = Number(t.valorAntesPagtoDia ?? t.value) || 0;   // valor ORIGINAL, mesmo se já reduzido
     pega(d, emp).previsto += v;
     // Sem título (gerado pelo Calendário / lançamento manual): não tem como casar
     // com a planilha — fica numa linha própria, identificada pelo nome.
@@ -249,13 +276,32 @@ export function confrontarPagamentoDoDia(transactions: Transaction[], linhas: Li
       fornecedor: nome12(t.supplier || t.description), fornecCodigo: normCod(t.supplierCode),
       titulo: semTitulo ? '' : normCod(t.documentNumber), calendario: !!t.generatedFromCalendarId,
     });
-    x.previsto += v; x.noPrevisto = true;
+    x.previsto += v; x.noPrevisto = true; x.lancs.push({ id: t.id, valor: v });
   });
 
   const empresas = Array.from(mapa.values()).map(x => {
     const previsto = r2(x.previsto), pagtoDia = r2(x.pagtoDia);
     const diferenca = r2(pagtoDia - previsto);
-    const titulosTodos: DiferencaTitulo[] = Array.from(titulos.get(chave(x.data, x.empresa))?.values() || [])
+    const titsGrupo = Array.from(titulos.get(chave(x.data, x.empresa))?.values() || []);
+    const igualar = Math.abs(diferenca) > TOLERANCIA_AJUSTE;
+    // Igualar título a título: reduz o que veio menor/saiu; o que entrou/subiu vira AJ.
+    let acrescimo = 0;
+    const reducoes: ReducaoTitulo[] = [];
+    if (igualar) {
+      titsGrupo.forEach(t => {
+        const P = r2(t.previsto), Q = r2(t.pagtoDia);
+        if (Q > P) { acrescimo += Q - P; return; }
+        if (Q >= P || P <= 0) return;
+        // Reduz os lançamentos do título proporcionalmente até somar Q.
+        let resto = Q;
+        t.lancs.forEach((l, i) => {
+          const para = i === t.lancs.length - 1 ? r2(Math.max(0, resto)) : r2(l.valor * (Q / P));
+          resto = r2(resto - para);
+          if (Math.abs(para - l.valor) > 0.005) reducoes.push({ id: l.id, de: l.valor, para });
+        });
+      });
+    }
+    const titulosTodos: DiferencaTitulo[] = titsGrupo
       .map(t => {
         const dif = r2(t.pagtoDia - t.previsto);
         const tipo: TipoDiferenca = !t.noPrevisto ? 'ENTROU' : !t.naPlanilha ? 'SAIU' : 'VALOR';
@@ -265,7 +311,7 @@ export function confrontarPagamentoDoDia(transactions: Transaction[], linhas: Li
     const diferencas = titulosTodos
       .filter(d => Math.abs(d.diferenca) > TOLERANCIA_AJUSTE)
       .sort((a, b) => Math.abs(b.diferenca) - Math.abs(a.diferenca));
-    return { ...x, previsto, pagtoDia, diferenca, ajuste: diferenca > TOLERANCIA_AJUSTE ? diferenca : 0, diferencas, titulosTodos };
+    return { ...x, previsto, pagtoDia, diferenca, ajuste: igualar ? diferenca : 0, acrescimo: r2(acrescimo), reducoes, diferencas, titulosTodos };
   }).sort((a, b) => parseDate(a.data) - parseDate(b.data) || Number(a.empresa) - Number(b.empresa));
 
   return {
@@ -273,19 +319,25 @@ export function confrontarPagamentoDoDia(transactions: Transaction[], linhas: Li
     empresas,
     ajustesAnterioresIds: ajustesAnteriores.map(t => t.id),
     ajustesAnterioresValor: r2(ajustesAnteriores.reduce((a, t) => a + (Number(t.value) || 0), 0)),
+    reduzidosAnterioresIds: reduzidosAnteriores,
   };
 }
 
-/** Lançamentos de ajuste (um por empresa/dia onde o previsto ficou menor). */
-export function montarAjustesPagamentoDoDia(res: ResultadoConfronto): Transaction[] {
-  return res.empresas.filter(e => e.ajuste > 0).map(e => ({
+/**
+ * Monta o "Igualar": remove os AJ anteriores, desfaz reduções anteriores dos
+ * mesmos dias, reduz/zera os títulos que vieram menores ou saíram e lança um
+ * AJ PAGTO DIA por empresa/dia com o que entrou ou subiu.
+ */
+export function montarAjustesPagamentoDoDia(res: ResultadoConfronto, transactions: Transaction[]): AplicacaoPagtoDia {
+  const empresas = res.empresas.filter(e => e.ajuste !== 0);
+  const adicionar: Transaction[] = empresas.filter(e => e.acrescimo > 0.005).map(e => ({
     id: `ajpd-${e.empresa}-${e.data.split('/').reverse().join('')}-${Math.random().toString(36).slice(2, 8)}`,
     date: e.data,
     description: AJUSTE_DESCRICAO,
     supplier: AJUSTE_FORNECEDOR,
     supplierCode: '',
     companyCode: e.empresa,
-    value: e.ajuste,
+    value: e.acrescimo,
     type: TransactionType.PAYABLE,
     status: 'PREVISTO' as const,
     category: AJUSTE_CATEGORIA,
@@ -293,4 +345,19 @@ export function montarAjustesPagamentoDoDia(res: ResultadoConfronto): Transactio
     species: 'AJ',
     ajustePagtoDia: true,
   }));
+
+  const novas = new Map<string, ReducaoTitulo>();
+  empresas.forEach(e => e.reducoes.forEach(r => novas.set(r.id, r)));
+  const mexer = new Set<string>([...res.reduzidosAnterioresIds, ...novas.keys()]);
+  const atualizar: Transaction[] = [];
+  transactions.forEach(t => {
+    if (!mexer.has(t.id)) return;
+    // Volta ao original e, se houver redução nova, aplica sobre o original.
+    const { valorAntesPagtoDia, ...base } = t;
+    const original: Transaction = { ...base, value: valorAntesPagtoDia ?? t.value };
+    const r = novas.get(t.id);
+    atualizar.push(r ? { ...original, value: r.para, valorAntesPagtoDia: r.de } : original);
+  });
+
+  return { remover: res.ajustesAnterioresIds, adicionar, atualizar };
 }

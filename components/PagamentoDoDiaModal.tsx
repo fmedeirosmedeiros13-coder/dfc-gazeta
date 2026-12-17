@@ -1,7 +1,8 @@
 /**
  * PagamentoDoDiaModal.tsx
  * Conferência "Pagamento do dia seguinte" × Previsto da DFC, por empresa.
- * Mostra o confronto e, num clique, iguala as empresas em que o previsto ficou menor.
+ * Mostra o confronto e, num clique, iguala o previsto ao da planilha nas empresas
+ * em que ficou menor OU maior.
  * Clicando na empresa abre o detalhe título a título (entrou / saiu / mudou de valor).
  * Regras em utils/pagamentoDoDia.ts.
  */
@@ -25,13 +26,13 @@ interface Props {
 }
 
 export const PagamentoDoDiaModal: React.FC<Props> = ({ arquivo, resultado, onAplicar, onFechar }) => {
-  const { empresas, datas, ajustesAnterioresIds, ajustesAnterioresValor } = resultado;
-  const aIgualar = empresas.filter(e => e.ajuste > 0);
+  const { empresas, datas, ajustesAnterioresIds, ajustesAnterioresValor, reduzidosAnterioresIds } = resultado;
+  const aIgualar = empresas.filter(e => e.ajuste !== 0);
   const tot = empresas.reduce((a, e) => ({
     previsto: a.previsto + e.previsto, pagtoDia: a.pagtoDia + e.pagtoDia, ajuste: a.ajuste + e.ajuste,
   }), { previsto: 0, pagtoDia: 0, ajuste: 0 });
   const variosDias = datas.length > 1;
-  const temAnterior = ajustesAnterioresIds.length > 0;
+  const temAnterior = ajustesAnterioresIds.length > 0 || reduzidosAnterioresIds.length > 0;
   const podeAplicar = aIgualar.length > 0 || temAnterior;
   const [abertas, setAbertas] = useState<Set<string>>(new Set());
   const k = (e: { data: string; empresa: string }) => `${e.data}-${e.empresa}`;
@@ -95,8 +96,7 @@ export const PagamentoDoDiaModal: React.FC<Props> = ({ arquivo, resultado, onApl
             </thead>
             <tbody className="divide-y divide-slate-800/60">
               {empresas.map(e => {
-                const igualar = e.ajuste > 0;
-                const maior = !igualar && e.diferenca < -1;
+                const igualar = e.ajuste !== 0;
                 const bancos = Object.entries(e.porBanco).filter(([, v]) => v).map(([b, v]) => `${b}: ${formatCurrency(v)}`).join(' · ');
                 const aberta = abertas.has(k(e));
                 const temDif = e.diferencas.length > 0;
@@ -120,10 +120,11 @@ export const PagamentoDoDiaModal: React.FC<Props> = ({ arquivo, resultado, onApl
                     </td>
                     <td className="px-3 py-2">
                       {igualar
-                        ? <span className="px-2 py-0.5 rounded bg-amber-400 text-slate-900 font-bold text-[10px]">IGUALAR +{formatCurrency(e.ajuste)}</span>
-                        : maior
-                          ? <span className="text-sky-400 text-[11px]">Previsto maior — mantido</span>
-                          : <span className="text-emerald-400 text-[11px] flex items-center gap-1"><Check className="w-3 h-3" /> Confere</span>}
+                        ? <span className={`px-2 py-0.5 rounded font-bold text-[10px] ${e.ajuste > 0 ? 'bg-amber-400 text-slate-900' : 'bg-sky-400 text-slate-900'}`}
+                            title={e.ajuste > 0 ? 'Previsto menor — sobe para o valor da planilha' : 'Previsto maior — desce para o valor da planilha'}>
+                            IGUALAR {e.ajuste > 0 ? '+' : ''}{formatCurrency(e.ajuste)}
+                          </span>
+                        : <span className="text-emerald-400 text-[11px] flex items-center gap-1"><Check className="w-3 h-3" /> Confere</span>}
                     </td>
                   </tr>
                   {aberta && (
@@ -169,7 +170,7 @@ export const PagamentoDoDiaModal: React.FC<Props> = ({ arquivo, resultado, onApl
                 <td className="px-3 py-2 text-right">{formatCurrency(tot.previsto)}</td>
                 <td className="px-3 py-2 text-right">{formatCurrency(tot.pagtoDia)}</td>
                 <td className="px-3 py-2 text-right">{formatCurrency(tot.pagtoDia - tot.previsto)}</td>
-                <td className="px-3 py-2 text-amber-400">{tot.ajuste > 0 ? `Ajuste: +${formatCurrency(tot.ajuste)}` : ''}</td>
+                <td className={`px-3 py-2 ${tot.ajuste >= 0 ? 'text-amber-400' : 'text-sky-400'}`}>{aIgualar.length ? `Ajuste: ${tot.ajuste > 0 ? '+' : ''}${formatCurrency(tot.ajuste)}` : ''}</td>
               </tr>
             </tfoot>
           </table>
@@ -177,9 +178,9 @@ export const PagamentoDoDiaModal: React.FC<Props> = ({ arquivo, resultado, onApl
 
         <div className="p-4 border-t border-slate-800 text-[11px] text-slate-400 space-y-1">
           <p>Conferência pelo <b>dia do pagamento</b> (Prev Pagto da planilha × data do previsto no DFC). Clique na empresa para ver título a título o que <b>entrou</b>, <b>saiu</b> ou <b>mudou de valor</b>.</p>
-          <p>Só sobe o previsto das empresas em que ele ficou <b>menor</b>: a diferença entra como lançamento <b>AJ PAGTO DIA</b> na empresa/dia (sem tipo de fluxo — cai em Fornecedores na DFC e no Banestes no FC Diário). Previsto maior fica como está.</p>
+          <p><b>Igualar</b> deixa o previsto de cada empresa igual ao da planilha, <b>menor ou maior</b>, título a título: o que <b>saiu</b> é zerado e o que veio com valor <b>menor</b> é reduzido (o valor original fica guardado); o que <b>entrou</b> ou <b>subiu</b> entra como lançamento <b>AJ PAGTO DIA</b> na empresa/dia (sem tipo de fluxo — cai em Fornecedores na DFC e no Banestes no FC Diário).</p>
           {temAnterior && (
-            <p className="text-amber-300">Já existe ajuste deste dia ({ajustesAnterioresIds.length} lançamento(s), {formatCurrency(ajustesAnterioresValor)}) — ele será substituído por este.</p>
+            <p className="text-amber-300">Já existe ajuste deste dia ({ajustesAnterioresIds.length} AJ, {formatCurrency(ajustesAnterioresValor)}{reduzidosAnterioresIds.length ? `; ${reduzidosAnterioresIds.length} título(s) reduzido(s)` : ''}) — ele será desfeito e substituído por este.</p>
           )}
         </div>
 

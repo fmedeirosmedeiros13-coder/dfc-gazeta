@@ -650,12 +650,17 @@ export default function App() {
               auditLog.record({ action: 'DATA_CLEAR', subject: `type:${type}` });
             }}
             onUpdateTransaction={handleUpdateTransaction}
-            onApplyAjustePagtoDia={(removeIds, add, resumo) => {
+            onApplyAjustePagtoDia={(removeIds, add, resumo, update = []) => {
               // Conferência do Pagamento do Dia: NÃO entra no snapshot do previsto
               // (o Previsto vs Realizado continua comparando o previsto original).
+              // update = títulos reduzidos/zerados agora ou restaurados ao valor original.
               const del = new Set(removeIds);
-              setTransactions(p => [...p.filter(t => !del.has(t.id)), ...add.map(withNormCompany)]);
-              auditLog.record({ action: 'TRANSACTION_ADD', subject: resumo, after: add.map(t => ({ empresa: t.companyCode, data: t.date, valor: t.value })) });
+              const upd = new Map(update.map(t => [t.id, withNormCompany(t)]));
+              setTransactions(p => [...p.filter(t => !del.has(t.id)).map(t => upd.get(t.id) ?? t), ...add.map(withNormCompany)]);
+              auditLog.record({ action: 'TRANSACTION_ADD', subject: resumo, after: [
+                ...add.map(t => ({ empresa: t.companyCode, data: t.date, valor: t.value })),
+                ...update.map(t => ({ empresa: t.companyCode, data: t.date, fornecedor: t.supplier, titulo: t.documentNumber, de: t.valorAntesPagtoDia ?? null, valor: t.value })),
+              ] });
             }}
             applicationSnapshots={applicationSnapshots.snapshots}
           />
