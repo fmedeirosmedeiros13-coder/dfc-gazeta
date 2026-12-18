@@ -14,7 +14,7 @@ import { BackupRestore } from './BackupRestore';
 import { PagamentoDoDiaModal } from './PagamentoDoDiaModal';
 import { RelatorioPagtoDiaMensal } from './RelatorioPagtoDiaMensal';
 import { usePagtoDiaHistorico } from '../hooks/usePagtoDiaHistorico';
-import { lerPlanilhaPagamentoDoDia, confrontarPagamentoDoDia, montarAjustesPagamentoDoDia, type ResultadoConfronto } from '../utils/pagamentoDoDia';
+import { lerPlanilhaPagamentoDoDia, separarDiaDoPagamento, confrontarPagamentoDoDia, chaveLinhaPagtoDia, previstoDaLinhaAntecipada, type LinhaPagtoDia, montarAjustesPagamentoDoDia, type ResultadoConfronto } from '../utils/pagamentoDoDia';
 
 interface GestaoLancamentosProps {
   transactions: Transaction[];
@@ -126,7 +126,10 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
   const [cloneFrom, setCloneFrom] = useState<Transaction | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pagtoDiaInputRef = useRef<HTMLInputElement>(null);
-  const [pagtoDia, setPagtoDia] = useState<{ arquivo: string; resultado: ResultadoConfronto } | null>(null);
+  const [pagtoDia, setPagtoDia] = useState<{
+      arquivo: string; nomeArquivo: string; resultado: ResultadoConfronto;
+      linhasDia: LinhaPagtoDia[]; outras: LinhaPagtoDia[]; antecipados: Set<string>;
+  } | null>(null);
   const [relatorioMensalAberto, setRelatorioMensalAberto] = useState(false);
   const pagtoDiaHistorico = usePagtoDiaHistorico();
 
@@ -578,8 +581,13 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
               const wb = XLSX.read(new Uint8Array(ev.target?.result as ArrayBuffer), { type: 'array' });
               const leitura = lerPlanilhaPagamentoDoDia(wb);
               if (leitura.erro) { alert(leitura.erro); return; }
-              const resultado = confrontarPagamentoDoDia(transactions, leitura.linhas);
-              setPagtoDia({ arquivo: `${file.name} (aba ${leitura.aba}, ${leitura.linhas.length} títulos)`, resultado });
+              // Só o DIA DO PAGAMENTO entra no confronto (data do nome do arquivo ou,
+              // na falta, a data com mais títulos); títulos de outras datas ficam de fora.
+              // Os de outras datas aparecem na tela para marcar "pago hoje (antecipado)".
+              const sep = separarDiaDoPagamento(leitura.linhas, file.name);
+              const resultado = confrontarPagamentoDoDia(transactions, sep.linhas);
+              setPagtoDia({ arquivo: `${file.name} (aba ${leitura.aba}, ${sep.linhas.length} títulos)`, nomeArquivo: file.name, resultado,
+                            linhasDia: sep.linhas, outras: sep.linhasOutrasDatas, antecipados: new Set() });
               // Guarda o confronto do dia (previsto original × realizado) para o
               // Relatório Mensal. Reimportar o mesmo dia substitui o registro.
               pagtoDiaHistorico.salvar(resultado, file.name);
@@ -591,6 +599,18 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
       reader.readAsArrayBuffer(file);
   };
 
+  // Marca/desmarca um título de outra data como "pago hoje (antecipado)" e
+  // refaz o confronto (o histórico do dia é regravado com o resultado novo).
+  const toggleAntecipadoPagtoDia = (chave: string) => {
+      if (!pagtoDia) return;
+      const antecipados = new Set(pagtoDia.antecipados);
+      antecipados.has(chave) ? antecipados.delete(chave) : antecipados.add(chave);
+      const resultado = confrontarPagamentoDoDia(transactions, pagtoDia.linhasDia,
+          pagtoDia.outras.filter(l => antecipados.has(chaveLinhaPagtoDia(l))));
+      setPagtoDia({ ...pagtoDia, antecipados, resultado });
+      pagtoDiaHistorico.salvar(resultado, pagtoDia.nomeArquivo);
+  };
+
   const aplicarPagtoDia = () => {
       if (!pagtoDia) return;
       const { resultado } = pagtoDia;
@@ -599,6 +619,7 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
       const liquido = resultado.empresas.reduce((a, e) => a + e.ajuste, 0);
       const resumo = `Pagamento do Dia ${resultado.datas.join(', ')}: previsto igualado à planilha (${liquido >= 0 ? '+' : ''}${formatCurrency(liquido)}); `
           + `${adicionar.length} AJ PAGTO DIA, ${reduzidos} título(s) reduzido(s)/zerado(s)`
+          + (resultado.antecipacoes.length ? `; ${resultado.antecipacoes.length} título(s) antecipado(s) zerado(s) na data original` : '')
           + (remover.length || resultado.reduzidosAnterioresIds.length ? '; ajustes anteriores do dia substituídos' : '');
       if (onApplyAjustePagtoDia) onApplyAjustePagtoDia(remover, adicionar, resumo, atualizar);
       else { remover.forEach(id => onDeleteTransaction(id)); atualizar.forEach(t => onUpdateTransaction?.(t)); adicionar.forEach(t => onAddTransaction(t)); }
@@ -1891,7 +1912,16 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
       <input type="file" accept=".csv,.txt,.xls,.xlsx" ref={fileInputRef} onChange={handleFileUpload} className="hidden" />
       <input type="file" accept=".xls,.xlsx" ref={pagtoDiaInputRef} onChange={handlePagtoDiaUpload} className="hidden" />
       {pagtoDia && (
-          <PagamentoDoDiaModal arquivo={pagtoDia.arquivo} resultado={pagtoDia.resultado} onAplicar={aplicarPagtoDia} onFechar={() => setPagtoDia(null)} />
+          <PagamentoDoDiaModal arquivo={pagtoDia.arquivo} resultado={pagtoDia.resultado} onAplicar={aplicarPagtoDia} onFechar={() => setPagtoDia(null)}
+            outrasDatas={pagtoDia.outras.map(l => {
+                const chave = chaveLinhaPagtoDia(l);
+                return { chave, data: moveToNextBusinessDay(l.data), empresa: l.empresa,
+                         nomeEmpresa: COMPANIES.find(c => c.id === l.empresa)?.name || `Empresa ${l.empresa}`,
+                         fornecedor: l.fornecedor.slice(0, 12), titulo: l.titulo, valor: l.valor,
+                         noPrevisto: previstoDaLinhaAntecipada(transactions, l, pagtoDia.resultado.datas[0] || '').length > 0,
+                         marcado: pagtoDia.antecipados.has(chave) };
+            })}
+            onToggleAntecipado={toggleAntecipadoPagtoDia} />
       )}
       {relatorioMensalAberto && (
           <RelatorioPagtoDiaMensal registros={pagtoDiaHistorico.registros} onExcluirDia={pagtoDiaHistorico.excluir} onFechar={() => setRelatorioMensalAberto(false)} />

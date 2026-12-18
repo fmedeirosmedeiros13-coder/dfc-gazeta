@@ -55,7 +55,7 @@ export interface LinhaPagtoDia {
   parcela: string;
 }
 
-export type TipoDiferenca = 'ENTROU' | 'SAIU' | 'VALOR';
+export type TipoDiferenca = 'ENTROU' | 'SAIU' | 'VALOR' | 'ANTECIPADO';
 
 /** Um título que difere entre o Previsto e o Pagamento do Dia. */
 export interface DiferencaTitulo {
@@ -67,6 +67,7 @@ export interface DiferencaTitulo {
   pagtoDia: number;
   diferenca: number;    // pagtoDia − previsto
   calendario?: boolean; // previsto gerado pelo Calendário (sem título real)
+  dataOriginal?: string; // ANTECIPADO: Prev Pagto do título (ex.: 21/12), pago no dia do pagamento
 }
 
 export interface LeituraPagtoDia {
@@ -104,6 +105,7 @@ export interface ResultadoConfronto {
   ajustesAnterioresIds: string[];   // ajustes AJ já lançados nesses dias (serão substituídos)
   ajustesAnterioresValor: number;
   reduzidosAnterioresIds: string[]; // lançamentos reduzidos antes nesses dias (voltam ao valor original)
+  antecipacoes: ReducaoTitulo[];    // previsto de outra data pago antecipado no dia → zerado na data original
 }
 
 /** O que o "Igualar" faz nos lançamentos. */
@@ -206,7 +208,62 @@ export function lerPlanilhaPagamentoDoDia(wb: XLSX.WorkBook): LeituraPagtoDia {
   return { linhas, aba: c.aba };
 }
 
+/** Títulos da planilha que estão em outra data (não entram no confronto). */
+export interface OutraDataPagtoDia { data: string; titulos: number; valor: number; }
+
+/** Chave de uma linha da planilha (para marcar/desmarcar "pago hoje" na tela). */
+export const chaveLinhaPagtoDia = (l: LinhaPagtoDia) => `${l.data}|${l.empresa}|${l.fornecCodigo}|${l.titulo}|${l.parcela}|${l.valor}`;
+
+/**
+ * Dia do pagamento da planilha — o ÚNICO dia que entra no confronto (Fábio,
+ * 18/12/2026). Ex.: previsto de 18/12 × linhas de 18/12 da planilha; um título
+ * que venha com Prev Pagto 21/12 fica de fora (o confronto do dia 21 é feito
+ * com a planilha do dia 21), senão o previsto inteiro do dia 21 aparecia
+ * contra R$ 0 e o "Igualar" o zerava.
+ * Regra: a data do nome do arquivo (ex.: "18.12.2026.xlsx"), se ela estiver
+ * na planilha; senão, a data com mais títulos.
+ * Os títulos de outras datas aparecem na tela e o usuário marca os que foram
+ * PAGOS NO DIA (antecipados) — ver `antecipados` em confrontarPagamentoDoDia.
+ */
+export function separarDiaDoPagamento(linhas: LinhaPagtoDia[], nomeArquivo = ''): { dia: string; linhas: LinhaPagtoDia[]; outrasDatas: OutraDataPagtoDia[]; linhasOutrasDatas: LinhaPagtoDia[] } {
+  const porDia = new Map<string, OutraDataPagtoDia>();
+  linhas.forEach(l => {
+    const d = diaUtil(l.data);
+    const x = porDia.get(d) || { data: d, titulos: 0, valor: 0 };
+    x.titulos++; x.valor += l.valor;
+    porDia.set(d, x);
+  });
+  const m = nomeArquivo.match(/(\d{1,2})[.\-_/ ](\d{1,2})[.\-_/ ](\d{4})/);
+  const doNome = m ? diaUtil(`${m[1].padStart(2, '0')}/${m[2].padStart(2, '0')}/${m[3]}`) : '';
+  const dia = doNome && porDia.has(doNome)
+    ? doNome
+    : (Array.from(porDia.values()).sort((a, b) => b.titulos - a.titulos || parseDate(a.data) - parseDate(b.data))[0]?.data || '');
+  const outrasDatas = Array.from(porDia.values())
+    .filter(x => x.data !== dia)
+    .map(x => ({ ...x, valor: r2(x.valor) }))
+    .sort((a, b) => parseDate(a.data) - parseDate(b.data));
+  return { dia, linhas: linhas.filter(l => diaUtil(l.data) === dia), outrasDatas,
+           linhasOutrasDatas: linhas.filter(l => diaUtil(l.data) !== dia).sort((a, b) => parseDate(a.data) - parseDate(b.data) || Number(a.empresa) - Number(b.empresa)) };
+}
+
 const isAjuste = (t: Transaction) => !!t.ajustePagtoDia;
+
+/** Lançamentos do previsto (na data original da linha) do mesmo título que foi
+ *  pago antecipado no dia `diaPagto` — são os que saem de lá. */
+export function previstoDaLinhaAntecipada(transactions: Transaction[], l: LinhaPagtoDia, diaPagto: string): ReducaoTitulo[] {
+  const dOrig = diaUtil(l.data);
+  const k = chaveTitulo(l.fornecCodigo, l.titulo);
+  const out: ReducaoTitulo[] = [];
+  transactions.forEach(p => {
+    if (p.type !== TransactionType.PAYABLE || p.status !== 'PREVISTO' || isAjuste(p)) return;
+    if (p.antecipadoPagtoDia && p.antecipadoPagtoDia !== diaPagto) return;   // já antecipado em outro dia
+    if (diaUtil(p.date) !== dOrig || normCompanyCode(p.companyCode) !== l.empresa) return;
+    if (!String(p.documentNumber ?? '').trim() || chaveTitulo(p.supplierCode, p.documentNumber) !== k) return;
+    const de = Number(p.valorAntesPagtoDia ?? p.value) || 0;
+    if (de > 0) out.push({ id: p.id, de, para: 0 });
+  });
+  return out;
+}
 /** "000125" → "125"; "125.0" → "125". */
 const normCod = (v: unknown) => {
   const s = String(v ?? '').trim().replace(/\.0+$/, '');
@@ -219,8 +276,16 @@ const chaveTitulo = (fornec: unknown, titulo: unknown) => `${normCod(fornec)}|${
 const diaUtil = (d: string) => moveToNextBusinessDay(String(d || '').trim());
 
 /** Confronta por empresa/dia o Pagamento do Dia com o Previsto da DFC. */
-export function confrontarPagamentoDoDia(transactions: Transaction[], linhas: LinhaPagtoDia[]): ResultadoConfronto {
+/**
+ * `antecipados`: títulos da planilha com Prev Pagto em OUTRA data que o usuário
+ * marcou como pagos no dia (ex.: título de 21/12 pago em 18/12). Entram no
+ * pagamento do dia como "Antecipado" (o que vier a mais vira AJ PAGTO DIA) e, se
+ * estiverem no previsto da data original, esse previsto é zerado lá no "Igualar"
+ * (guarda `valorAntesPagtoDia` e `antecipadoPagtoDia`) — não conta duas vezes.
+ */
+export function confrontarPagamentoDoDia(transactions: Transaction[], linhas: LinhaPagtoDia[], antecipados: LinhaPagtoDia[] = []): ResultadoConfronto {
   const datas = Array.from(new Set(linhas.map(l => diaUtil(l.data)))).sort((a, b) => parseDate(a) - parseDate(b));
+  const diaPagto = datas[0] || '';
   const datasSet = new Set(datas);
 
   const chave = (d: string, e: string) => `${d}|${e}`;
@@ -237,7 +302,7 @@ export function confrontarPagamentoDoDia(transactions: Transaction[], linhas: Li
   };
 
   // Título a título, por empresa/dia: valor previsto × valor do Pagamento do Dia.
-  type Tit = { fornecedor: string; fornecCodigo: string; titulo: string; previsto: number; pagtoDia: number; noPrevisto: boolean; naPlanilha: boolean; calendario: boolean; lancs: { id: string; valor: number }[] };
+  type Tit = { fornecedor: string; fornecCodigo: string; titulo: string; previsto: number; pagtoDia: number; noPrevisto: boolean; naPlanilha: boolean; calendario: boolean; dataOriginal?: string; lancs: { id: string; valor: number }[] };
   const titulos = new Map<string, Map<string, Tit>>();
   const tit = (grupo: string, k: string, base: Omit<Tit, 'previsto' | 'pagtoDia' | 'noPrevisto' | 'naPlanilha' | 'lancs'>) => {
     let g = titulos.get(grupo); if (!g) { g = new Map(); titulos.set(grupo, g); }
@@ -256,10 +321,35 @@ export function confrontarPagamentoDoDia(transactions: Transaction[], linhas: Li
     x.porBanco[b] = (x.porBanco[b] || 0) + l.valor;
   });
 
+  // Antecipados: pagos no dia do pagamento, previstos em outra data.
+  const antecipacoes: ReducaoTitulo[] = [];
+  if (diaPagto) antecipados.forEach(l => {
+    const dOrig = diaUtil(l.data);
+    const k = chaveTitulo(l.fornecCodigo, l.titulo);
+    const t = tit(chave(diaPagto, l.empresa), `ANT|${dOrig}|${k}`,
+      { fornecedor: nome12(l.fornecedor), fornecCodigo: normCod(l.fornecCodigo), titulo: normCod(l.titulo), calendario: false, dataOriginal: dOrig });
+    t.pagtoDia += l.valor; t.naPlanilha = true;
+    const x = pega(diaPagto, l.empresa);
+    x.pagtoDia += l.valor;
+    x.titulos++;
+    const b = l.banco || 'BANESTES';
+    x.porBanco[b] = (x.porBanco[b] || 0) + l.valor;
+    // Previsto do mesmo título na data original → sai de lá (vem para o dia).
+    previstoDaLinhaAntecipada(transactions, l, diaPagto)
+      .forEach(r => { if (!antecipacoes.some(a => a.id === r.id)) antecipacoes.push(r); });
+  });
+
   const ajustesAnteriores: Transaction[] = [];
   const reduzidosAnteriores: string[] = [];
   transactions.forEach(t => {
     if (t.type !== TransactionType.PAYABLE || t.status !== 'PREVISTO') return;
+    // Previsto zerado por antecipação: se foi antecipado NESTE dia de pagamento,
+    // volta ao original no "Igualar" (e é zerado de novo se continuar marcado);
+    // se foi pago antecipado em outro dia, já saiu — não entra no previsto daqui.
+    if (t.antecipadoPagtoDia) {
+      if (datasSet.has(t.antecipadoPagtoDia)) reduzidosAnteriores.push(t.id);
+      return;
+    }
     const d = diaUtil(t.date);
     if (!datasSet.has(d)) return;
     if (isAjuste(t)) { ajustesAnteriores.push(t); return; }   // confronto é contra o previsto ORIGINAL
@@ -304,9 +394,10 @@ export function confrontarPagamentoDoDia(transactions: Transaction[], linhas: Li
     const titulosTodos: DiferencaTitulo[] = titsGrupo
       .map(t => {
         const dif = r2(t.pagtoDia - t.previsto);
-        const tipo: TipoDiferenca = !t.noPrevisto ? 'ENTROU' : !t.naPlanilha ? 'SAIU' : 'VALOR';
+        const tipo: TipoDiferenca = t.dataOriginal ? 'ANTECIPADO' : !t.noPrevisto ? 'ENTROU' : !t.naPlanilha ? 'SAIU' : 'VALOR';
         return { tipo, fornecedor: t.fornecedor, fornecCodigo: t.fornecCodigo, titulo: t.titulo,
-                 previsto: r2(t.previsto), pagtoDia: r2(t.pagtoDia), diferenca: dif, calendario: t.calendario || undefined };
+                 previsto: r2(t.previsto), pagtoDia: r2(t.pagtoDia), diferenca: dif, calendario: t.calendario || undefined,
+                 dataOriginal: t.dataOriginal };
       });
     const diferencas = titulosTodos
       .filter(d => Math.abs(d.diferenca) > TOLERANCIA_AJUSTE)
@@ -320,6 +411,7 @@ export function confrontarPagamentoDoDia(transactions: Transaction[], linhas: Li
     ajustesAnterioresIds: ajustesAnteriores.map(t => t.id),
     ajustesAnterioresValor: r2(ajustesAnteriores.reduce((a, t) => a + (Number(t.value) || 0), 0)),
     reduzidosAnterioresIds: reduzidosAnteriores,
+    antecipacoes,
   };
 }
 
@@ -348,13 +440,17 @@ export function montarAjustesPagamentoDoDia(res: ResultadoConfronto, transaction
 
   const novas = new Map<string, ReducaoTitulo>();
   empresas.forEach(e => e.reducoes.forEach(r => novas.set(r.id, r)));
-  const mexer = new Set<string>([...res.reduzidosAnterioresIds, ...novas.keys()]);
+  const antecip = new Map<string, ReducaoTitulo>((res.antecipacoes || []).map(a => [a.id, a]));
+  const diaPagto = res.datas[0] || '';
+  const mexer = new Set<string>([...res.reduzidosAnterioresIds, ...novas.keys(), ...antecip.keys()]);
   const atualizar: Transaction[] = [];
   transactions.forEach(t => {
     if (!mexer.has(t.id)) return;
     // Volta ao original e, se houver redução nova, aplica sobre o original.
-    const { valorAntesPagtoDia, ...base } = t;
+    const { valorAntesPagtoDia, antecipadoPagtoDia, ...base } = t;
     const original: Transaction = { ...base, value: valorAntesPagtoDia ?? t.value };
+    const a = antecip.get(t.id);
+    if (a) { atualizar.push({ ...original, value: 0, valorAntesPagtoDia: a.de, antecipadoPagtoDia: diaPagto }); return; }
     const r = novas.get(t.id);
     atualizar.push(r ? { ...original, value: r.para, valorAntesPagtoDia: r.de } : original);
   });

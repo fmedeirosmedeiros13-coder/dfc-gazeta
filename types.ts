@@ -135,6 +135,10 @@ export interface Transaction {
   // Em um PAYABLE PREVISTO reduzido (ou zerado) pelo "Igualar" do Pagamento do Dia:
   // valor original antes da redução. Reimportar a planilha do dia restaura este valor.
   valorAntesPagtoDia?: number;
+
+  // Em um PAYABLE PREVISTO zerado porque o título foi pago ANTECIPADO no
+  // Pagamento do Dia de outra data (dd/mm/aaaa do dia em que foi pago).
+  antecipadoPagtoDia?: string;
 }
 
 export interface FinancialSummary {

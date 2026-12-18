@@ -16,16 +16,32 @@ const ROTULO: Record<DiferencaTitulo['tipo'], { txt: string; cls: string }> = {
   ENTROU: { txt: 'Entrou',      cls: 'bg-amber-400/20 text-amber-300' },
   SAIU:   { txt: 'Saiu',        cls: 'bg-sky-400/20 text-sky-300' },
   VALOR:  { txt: 'Valor mudou', cls: 'bg-violet-400/20 text-violet-300' },
+  ANTECIPADO: { txt: 'Antecipado', cls: 'bg-emerald-400/20 text-emerald-300' },
 };
+
+/** Título da planilha com Prev Pagto em outra data (pode ter sido pago no dia). */
+export interface OutraDataItem {
+  chave: string;
+  data: string;
+  empresa: string;
+  nomeEmpresa: string;
+  fornecedor: string;
+  titulo: string;
+  valor: number;
+  noPrevisto: boolean;  // está no previsto da data dele (sai de lá se marcar)
+  marcado: boolean;     // "pago hoje (antecipado)"
+}
 
 interface Props {
   arquivo: string;
   resultado: ResultadoConfronto;
   onAplicar: () => void;
   onFechar: () => void;
+  outrasDatas?: OutraDataItem[];
+  onToggleAntecipado?: (chave: string) => void;
 }
 
-export const PagamentoDoDiaModal: React.FC<Props> = ({ arquivo, resultado, onAplicar, onFechar }) => {
+export const PagamentoDoDiaModal: React.FC<Props> = ({ arquivo, resultado, onAplicar, onFechar, outrasDatas = [], onToggleAntecipado }) => {
   const { empresas, datas, ajustesAnterioresIds, ajustesAnterioresValor, reduzidosAnterioresIds } = resultado;
   const aIgualar = empresas.filter(e => e.ajuste !== 0);
   const tot = empresas.reduce((a, e) => ({
@@ -33,7 +49,7 @@ export const PagamentoDoDiaModal: React.FC<Props> = ({ arquivo, resultado, onApl
   }), { previsto: 0, pagtoDia: 0, ajuste: 0 });
   const variosDias = datas.length > 1;
   const temAnterior = ajustesAnterioresIds.length > 0 || reduzidosAnterioresIds.length > 0;
-  const podeAplicar = aIgualar.length > 0 || temAnterior;
+  const podeAplicar = aIgualar.length > 0 || temAnterior || (resultado.antecipacoes?.length ?? 0) > 0;
   const [abertas, setAbertas] = useState<Set<string>>(new Set());
   const k = (e: { data: string; empresa: string }) => `${e.data}-${e.empresa}`;
   const comDif = empresas.filter(e => e.diferencas.length > 0);
@@ -44,6 +60,7 @@ export const PagamentoDoDiaModal: React.FC<Props> = ({ arquivo, resultado, onApl
   const exportar = () => {
     const linhas = empresas.flatMap(e => e.diferencas.map(d => ({
       'Dia': e.data, 'Empresa': e.empresa, 'Nome Empresa': e.nome, 'Situação': ROTULO[d.tipo].txt,
+      'Prev Pagto Original': d.dataOriginal || '',
       'Cód Fornecedor': d.fornecCodigo, 'Fornecedor': d.fornecedor, 'Título': d.titulo || (d.calendario ? 'Calendário' : ''),
       'Previsto': d.previsto, 'Pagamento do Dia': d.pagtoDia, 'Diferença': d.diferenca,
     })));
@@ -144,7 +161,7 @@ export const PagamentoDoDiaModal: React.FC<Props> = ({ arquivo, resultado, onApl
                           <tbody className="divide-y divide-slate-800/40">
                             {e.diferencas.map((d, i) => (
                               <tr key={i}>
-                                <td className="py-1"><span className={`px-1.5 py-0.5 rounded font-bold text-[10px] ${ROTULO[d.tipo].cls}`}>{ROTULO[d.tipo].txt}</span></td>
+                                <td className="py-1"><span className={`px-1.5 py-0.5 rounded font-bold text-[10px] ${ROTULO[d.tipo].cls}`}>{ROTULO[d.tipo].txt}{d.dataOriginal ? ` (${d.dataOriginal.slice(0, 5)})` : ''}</span></td>
                                 <td className="py-1 text-slate-300">{d.fornecCodigo ? `${d.fornecCodigo} · ` : ''}{d.fornecedor}</td>
                                 <td className="py-1 text-slate-400">{d.titulo || (d.calendario ? <span className="text-amber-400">Calendário</span> : '–')}</td>
                                 <td className="py-1 text-right text-slate-400">{d.previsto ? formatCurrency(d.previsto) : '–'}</td>
@@ -175,6 +192,35 @@ export const PagamentoDoDiaModal: React.FC<Props> = ({ arquivo, resultado, onApl
             </tfoot>
           </table>
         </div>
+
+        {outrasDatas.length > 0 && (
+          <div className="px-5 py-3 border-t border-slate-800 bg-emerald-950/20 max-h-48 overflow-auto">
+            <p className="text-[11px] text-slate-300 font-bold mb-1">
+              Títulos da planilha com outra data ({outrasDatas.length}) — fora do confronto do dia {datas[0]}. Marque os que foram <span className="text-emerald-300">pagos hoje (antecipados)</span>:
+            </p>
+            <table className="w-full text-[11px] whitespace-nowrap">
+              <tbody className="divide-y divide-slate-800/40">
+                {outrasDatas.map(o => (
+                  <tr key={o.chave} className={o.marcado ? 'text-emerald-200' : 'text-slate-400'}>
+                    <td className="py-1 pr-2 w-6">
+                      <input type="checkbox" checked={o.marcado} onChange={() => onToggleAntecipado?.(o.chave)} className="accent-emerald-500 cursor-pointer" />
+                    </td>
+                    <td className="py-1 pr-3">Prev Pagto {o.data}</td>
+                    <td className="py-1 pr-3">{o.empresa} · {o.nomeEmpresa}</td>
+                    <td className="py-1 pr-3">{o.fornecedor}</td>
+                    <td className="py-1 pr-3">{o.titulo || '–'}</td>
+                    <td className="py-1 pr-3 text-right">{formatCurrency(o.valor)}</td>
+                    <td className="py-1 text-[10px]">
+                      {o.marcado
+                        ? (o.noPrevisto ? `entra em ${datas[0]} e sai do previsto de ${o.data}` : `entra em ${datas[0]} (não estava no previsto de ${o.data})`)
+                        : (o.noPrevisto ? `no previsto de ${o.data}` : 'não está no previsto')}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
 
         <div className="p-4 border-t border-slate-800 text-[11px] text-slate-400 space-y-1">
           <p>Conferência pelo <b>dia do pagamento</b> (Prev Pagto da planilha × data do previsto no DFC). Clique na empresa para ver título a título o que <b>entrou</b>, <b>saiu</b> ou <b>mudou de valor</b>.</p>
