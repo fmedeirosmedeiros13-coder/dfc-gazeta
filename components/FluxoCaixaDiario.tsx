@@ -1046,6 +1046,39 @@ export const FluxoCaixaDiario: React.FC<FluxoCaixaDiarioProps> = ({
                              );
                          })}
                      </div>
+                     {/* Total do período por empresa: quanto resgatar (por fundo) e quanto
+                         falta de aporte/mútuo — soma dos valores de cada aviso acima, já
+                         arredondados como aparecem na tela. */}
+                     {(() => {
+                         const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 0, maximumFractionDigits: 0 });
+                         const tot = new Map<string, { nome: string; primeiraData: string; banestes: number; btg: number; aporte: number }>();
+                         negativeWarnings.forEach(w => {
+                             const t = tot.get(w.companyId) || { nome: w.companyName, primeiraData: w.date, banestes: 0, btg: 0, aporte: 0 };
+                             const resg = w.fundo ? Math.round(Math.min(w.necessidade, w.dispFundo)) : 0;
+                             if (w.fundo) t[w.fundo] += resg;
+                             t.aporte += Math.max(0, Math.round(w.necessidade) - resg);
+                             tot.set(w.companyId, t);
+                         });
+                         const linhas = Array.from(tot.values()).sort((a, b) => (b.banestes + b.btg + b.aporte) - (a.banestes + a.btg + a.aporte));
+                         if (linhas.length === 0) return null;
+                         return (
+                             <div className="mt-3 border-t border-red-800/60 pt-2">
+                                 <p className="text-amber-300 font-bold mb-1.5">Total do período por empresa — lançar no campo Resg Aplic até o 1º dia negativo</p>
+                                 <div className="space-y-1">
+                                     {linhas.map(t => (
+                                         <div key={t.nome} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 bg-slate-950/70 border border-amber-700/40 rounded px-2 py-1.5">
+                                             <span className="font-bold text-slate-100">{t.nome} <span className="font-normal text-slate-400">· 1º dia negativo {t.primeiraData}</span></span>
+                                             <span className="flex flex-wrap gap-x-4 font-bold">
+                                                 {t.banestes > 0 && <span className="text-emerald-400">Resgatar {brl(t.banestes)} do CDB Banestes</span>}
+                                                 {t.btg > 0 && <span className="text-emerald-400">Resgatar {brl(t.btg)} do Fundo BTG</span>}
+                                                 {t.aporte > 0 && <span className="text-orange-400">Aporte/mútuo de {brl(t.aporte)}</span>}
+                                             </span>
+                                         </div>
+                                     ))}
+                                 </div>
+                             </div>
+                         );
+                     })()}
                  </div>
              )}
 

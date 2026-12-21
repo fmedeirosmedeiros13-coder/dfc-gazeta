@@ -11,6 +11,7 @@ export interface DadosAnalise {
   resgPorDia: Record<string, number>; aplPorDia: Record<string, number>;   // dd/mm
   appIni: number;
   mutuos: { de: string; para: string; valor: number; dias: string[] } | null;   // nomes completos
+  mutuosDet?: { de: string; para: string; valor: number; dia: string }[];   // mútuos LANÇADOS (origem → destino, nomes completos, dia dd/mm)
   zeradas: string[];
   recPorDia: Record<string, number>;
   recParticular: number; recGovF: number; recGovE: number; recGovM: number;
@@ -90,7 +91,6 @@ export function gerarAnalise(variante: number, x: DadosAnalise): string {
   const totRec = x.recParticular + gov || x.entradas;
   const [diaTop, vTop] = Object.entries(x.recPorDia).sort((a, b) => b[1] - a[1])[0] || ['', 0];
   const cats = Object.entries(x.pagPorCategoria).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
-  const top5cats = cats.slice(0, 5); const somaTop5 = top5cats.reduce((a, [, v]) => a + v, 0);
   const encargos = ['Folha', '13º Salário', 'INSS', 'FGTS', 'IR/PIS'];
   const enc = x.rubricas.filter(([g]) => encargos.includes(g)), op = x.rubricas.filter(([g]) => !encargos.includes(g));
   const somaRub = x.rubricas.reduce((a, [, v]) => a + v, 0), somaEnc = enc.reduce((a, [, v]) => a + v, 0);
@@ -118,8 +118,6 @@ export function gerarAnalise(variante: number, x: DadosAnalise): string {
     const s = x.recPorSegmento, t = s.tv + s.agDigital + s.radios || totRec;
     return `A Televisão contempla ${pct(s.tv, t)} desta previsão, AG Digital ${pct(s.agDigital, t)} e Rádios ${pct(s.radios, t)}.`;
   };
-  const catsTxt = () => top5cats.map(([c, v], i) => i === 0 ? `${pct(v, x.saidasTotal)} desse valor refere-se a despesas com ${c}` : `${pct(v, x.saidasTotal)} ${c}`).join(', ')
-      + (x.saidasTotal - somaTop5 > 0.5 ? ` e ${pct(x.saidasTotal - somaTop5, x.saidasTotal)} nos demais grupos` : '');
   const debitos = [x.diaFolha ? `Folha de pagamento (dia ${x.diaFolha})` : '', x.diaImpostos ? `Impostos (dia ${x.diaImpostos})` : ''].filter(Boolean);
 
   const out: string[] = [];
@@ -147,20 +145,57 @@ export function gerarAnalise(variante: number, x: DadosAnalise): string {
     const dest = [fraseNec, fraseMutuo('gestora'), fraseZeradas].filter(Boolean);
     if (dest.length) out.push(`⚠ ATENÇÃO / DESTAQUE: ${dest.join(' ')}`);
   } else if (v === 2) {
-    // ── Modelo "Principais Recebimentos e Pagamentos" ──
+    // ── Modelo "Principais Recebimentos e Pagamentos" (redação revisada pela Tesouraria, dez/2026) ──
     out.push('ANÁLISE GERAL — PRINCIPAIS RECEBIMENTOS E PAGAMENTOS');
-    const acoes = [...fraseResgates(true), ...fraseAplic(true)];
-    out.push(`Saldo nas Contas-Correntes: O Saldo Inicial é de ${reais(x.saldoInicial)}. A previsão de recebimento é de ${reais(x.entradas)} e a de pagamentos é de ${reais(x.saidasTotal)}, resultando num Saldo Final de ${reais(caixaFim)}.`
-      + (acoes.length ? ` Está previsto para este fluxo ${lista(acoes)} para saldar os pagamentos.` : (fraseNec ? '' : ' Não há resgates ou aplicações previstos para esta semana.'))
-      + (fraseNec ? ` ⚠ ${fraseNec}` : '') + (x.mutuos ? ` ${fraseMutuo('curto')}` : '') + (fraseZeradas ? ` ${fraseZeradas}` : ''));
-    const r = [`Recebimentos:`, `• O total de recebimentos previsto no período de ${dma(x.inicio)} a ${dma(x.fim)} é de ${reais(x.entradas)};`];
-    if (totRec) r.push(`• ${pct(x.recParticular, totRec)} estão concentrados na carteira Particular${x.topClientesParticular.length ? ` (os principais clientes são: ${lista(x.topClientesParticular.slice(0, 3))})` : ''}${gov ? ` e Governo: ${pct(gov, totRec)}${govDet().length ? `, sendo ${lista(govDet())}` : ''}` : ''};`);
-    r.push(`• ${segmentos()}`);
+    const semMov = x.saldoInicial + x.entradas - x.saidasTotal;          // caixa final SEM resgates/aplicações
+    const resgDias = ordDias(x.resgPorDia), aplDias = ordDias(x.aplPorDia);
+    const porDiaTxt = (ds: [string, number][], tot: number) =>
+      `${lista(ds.map(([d, val]) => `${reais(val)} (${dm(d)})`))}${ds.length > 1 ? `, totalizando ${reais(tot)}` : ''}`;
+    const movs = [resgDias.length ? `${resgDias.length > 1 ? 'resgates' : 'resgate'} de ${porDiaTxt(resgDias, totResg)}` : '',
+                  aplDias.length ? `${aplDias.length > 1 ? 'aplicações' : 'aplicação'} de ${porDiaTxt(aplDias, totApl)}` : ''].filter(Boolean);
+    let caixa = `Saldo nas Contas-Correntes: Saldo Inicial de ${reais(x.saldoInicial)}, com previsão de ${reais(x.entradas)} em recebimentos e ${reais(x.saidasTotal)} em pagamentos`;
+    if (semMov < -0.5 && totResg > 0) {
+      caixa += ` — sem movimentar as aplicações, o caixa fecharia negativo em ${reais(Math.abs(semMov))}. Para cobrir o fluxo e fechar em ${reais(caixaFim)}, estão previstos ${lista(movs)}.`;
+    } else if (semMov < -0.5) {
+      caixa += `, o que levaria o caixa a fechar negativo em ${reais(Math.abs(semMov))}${movs.length ? ` (já considerando ${lista(movs)})` : ''}.`;
+    } else {
+      caixa += `, fechando em ${reais(caixaFim)}${movs.length ? `, já considerando ${lista(movs)}` : ''}.`;
+    }
+    const det = (x.mutuosDet || []).filter(m => m.valor > 0.5);
+    if (det.length) {
+      const totM = det.reduce((a, m) => a + m.valor, 0);
+      caixa += ` Também ${det.length > 1 ? 'estão previstos mútuos' : 'está previsto mútuo'} entre as empresas${det.length > 1 ? `, totalizando ${reais(totM)}` : ''}: ${lista(det.map(m => `${reais(m.valor)} da ${m.de} para a ${m.para} (${m.dia})`))} — efeito neutro no caixa consolidado.`;
+    } else if (x.mutuos) {
+      caixa += ` Também está previsto mútuo de ${reais(x.mutuos.valor)} da ${x.mutuos.de} para a ${x.mutuos.para}${x.mutuos.dias.length ? ` (${lista(x.mutuos.dias)})` : ''} — efeito neutro no caixa consolidado.`;
+    }
+    if (fraseNec) caixa += ` ⚠ ${fraseNec}`;
+    if (fraseZeradas) caixa += ` ${fraseZeradas}`;
+    out.push(caixa);
+
+    const r = [`Recebimentos:`, `• Total de ${reais(x.entradas)} de ${dma(x.inicio)} a ${dma(x.fim)};`];
+    if (totRec) {
+      const govN: string[] = [];
+      if (pctN(x.recGovF, totRec) >= 0.5) govN.push(`${pct(x.recGovF, totRec)} Federal`);
+      if (pctN(x.recGovE, totRec) >= 0.5) govN.push(`${pct(x.recGovE, totRec)} Estadual`);
+      if (pctN(x.recGovM, totRec) >= 0.5) govN.push(`${pct(x.recGovM, totRec)} Municipal`);
+      r.push(`• ${pct(x.recParticular, totRec)} Particular${x.topClientesParticular.length ? ` (${lista(x.topClientesParticular.slice(0, 3))})` : ''}${gov ? ` e ${pct(gov, totRec)} Governo${govN.length ? ` (${govN.join(', ')})` : ''}` : ''};`);
+    }
+    { const sgm = x.recPorSegmento, t = sgm.tv + sgm.agDigital + sgm.radios || totRec;
+      r.push(`• ${pct(sgm.tv, t)} Televisão, ${pct(sgm.agDigital, t)} AG Digital e ${pct(sgm.radios, t)} Rádios.`); }
     out.push(r.join('\n'));
-    const p = [`Pagamentos:`, `• O valor estimado para desembolso é de ${reais(x.saidasTotal)};`];
-    if (top5cats.length) p.push(`• ${catsTxt()};`);
-    if (debitos.length) p.push(`• Esse fluxo contempla os valores de ${lista(debitos)};`);
-    if (x.topFornecedoresNF.length) p.push(`• Os principais fornecedores de notas fiscais para pagamento desta semana são: ${lista(x.topFornecedoresNF.slice(0, 4))}.`);
+
+    const p = [`Pagamentos:`, `• Desembolso estimado de ${reais(x.saidasTotal)};`];
+    // Grupos nomeados (os 4 maiores, do maior para o menor); "Outros" NÃO aparece (pedido da gestora) — entra nos demais grupos.
+    const nomeados = cats.filter(([c]) => c !== 'Outros').slice(0, 4);
+    if (nomeados.length) {
+      const resto = x.saidasTotal - nomeados.reduce((a, [, val]) => a + val, 0);
+      const itens = nomeados.map(([c, val]) => `${pct(val, x.saidasTotal)} ${c}`);
+      if (pctN(resto, x.saidasTotal) >= 0.5) itens.push(`${pct(resto, x.saidasTotal)} demais grupos`);
+      p.push(`• ${lista(itens)};`);
+    }
+    // (Linha "Inclui Folha de pagamento… e Impostos…" retirada a pedido da Tesouraria, 21/12/2026.)
+    if (x.topFornecedoresNF.length) p.push(`• Principais NFs: ${lista(x.topFornecedoresNF.slice(0, 4))}.`);
+    p[p.length - 1] = p[p.length - 1].replace(/;$/, '.');
     out.push(p.join('\n'));
   } else if (v === 3) {
     // ── Gestora, redação alternativa (visão executiva) ──
@@ -211,7 +246,8 @@ export function gerarAnalise(variante: number, x: DadosAnalise): string {
     const acoes = [...fraseResgates(false), ...fraseAplic(false)];
     out.push(`Caixa: Começamos com ${reais(x.saldoInicial)} e devemos fechar com ${reais(caixaFim)}, após receber ${reais(x.entradas)} e pagar ${reais(x.saidasTotal)}.${acoes.length ? ` Para isso, está previsto ${lista(acoes)}.` : ''}${x.mutuos ? ` ${fraseMutuo('curto')}` : ''}`);
     if (totRec) out.push(`Origem das entradas: ${pct(x.recParticular, totRec)} vêm da carteira Particular${x.topClientesParticular.length ? ` (${lista(x.topClientesParticular.slice(0, 3))})` : ''}${gov ? ` e ${pct(gov, totRec)} do Governo` : ''}. Por segmento: TV ${pct(x.recPorSegmento.tv, totRec)}, AG Digital ${pct(x.recPorSegmento.agDigital, totRec)} e Rádios ${pct(x.recPorSegmento.radios, totRec)}.`);
-    if (top5cats.length) out.push(`Destino das saídas: ${top5cats.map(([c, val]) => `${c} ${pct(val, x.saidasTotal)}`).join(', ')}${x.saidasTotal - somaTop5 > 0.5 ? `, demais ${pct(x.saidasTotal - somaTop5, x.saidasTotal)}` : ''}.${debitos.length ? ` Atenção às datas de ${lista(debitos)}.` : ''}`);
+    const nom4 = cats.filter(([c]) => c !== 'Outros').slice(0, 4), resto4 = x.saidasTotal - nom4.reduce((a, [, val]) => a + val, 0);   // gestora: sem "Outros" — vai para os demais grupos
+    if (nom4.length) out.push(`Destino das saídas: ${nom4.map(([c, val]) => `${c} ${pct(val, x.saidasTotal)}`).join(', ')}${pctN(resto4, x.saidasTotal) >= 0.5 ? `, demais grupos ${pct(resto4, x.saidasTotal)}` : ''}.${debitos.length ? ` Atenção às datas de ${lista(debitos)}.` : ''}`);
     if (x.topFornecedoresNF.length) out.push(`Fornecedores em destaque: ${lista(x.topFornecedoresNF)}.`);
     const dest4 = [fraseNec, fraseZeradas].filter(Boolean);
     if (dest4.length) out.push(`⚠ ATENÇÃO: ${dest4.join(' ')}`);

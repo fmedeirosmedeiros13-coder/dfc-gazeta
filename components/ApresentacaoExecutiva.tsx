@@ -429,6 +429,19 @@ export const ApresentacaoExecutiva: React.FC<ApresentacaoExecutivaProps> = ({
           valor: recebem.reduce((a, [, v]) => a + v, 0) || -cedem.reduce((a, [, v]) => a + v, 0),
           dias: [...transfDias].sort((a, b) => (a.slice(3) + a.slice(0, 2)).localeCompare(b.slice(3) + b.slice(0, 2))),
       } : null;
+      // Mútuos LANÇADOS no FC Diário ("Lançar transferência / mútuo"): origem → destino exatos.
+      const mutuosDet: { de: string; para: string; valor: number; dia: string }[] = (() => {
+          try {
+              const lst = JSON.parse(localStorage.getItem('fc_movimentos_transf') || '[]') as { date: string; tipo: string; origemCia: string; destinoCia: string; valor: number }[];
+              const agg = new Map<string, { de: string; para: string; valor: number; dia: string; ts: number }>();
+              lst.filter(m => m.tipo === 'MUTUO' && Number(m.valor) > 0 && chaveNoPeriodoFC(`x_${m.date}`, periodoFC)).forEach(m => {
+                  const k = `${normId(m.origemCia)}|${normId(m.destinoCia)}|${m.date}`;
+                  const a = agg.get(k) || { de: nomeCompleto(m.origemCia), para: nomeCompleto(m.destinoCia), valor: 0, dia: String(m.date).slice(0, 5), ts: parseDate(m.date) };
+                  a.valor += Number(m.valor) || 0; agg.set(k, a);
+              });
+              return Array.from(agg.values()).sort((a, b) => a.ts - b.ts || b.valor - a.valor).map(({ ts, ...r }) => r);
+          } catch { return []; }
+      })();
       const appTx = transactions.filter(t => t.type === TransactionType.APPLICATION);
       const appPor: Record<string, number> = {}; appTx.forEach(t => add(appPor, normId(String(t.companyCode || '')), Number(t.value) || 0));
       const zeradas = Object.keys(resgPor).filter(c => (appPor[c] || 0) > 0 && (appPor[c] || 0) - (resgPor[c] || 0) + (aplPor[c] || 0) <= 0.5).map(nomeCompleto);
@@ -493,7 +506,7 @@ export const ApresentacaoExecutiva: React.FC<ApresentacaoExecutivaProps> = ({
           saldoInicial: initialBalance, entradas: summary.totalInflow, saidasTotal: summary.totalOutflow,
           saidasOp: summary.totalOutflow - capex - lucros, capex, lucros,
           resgPor, aplPor, resgPorDia, aplPorDia, appIni: appTx.reduce((a, t) => a + (Number(t.value) || 0), 0),
-          mutuos, zeradas, recPorDia, recParticular, recGovF, recGovE, recGovM,
+          mutuos, mutuosDet, zeradas, recPorDia, recParticular, recGovF, recGovE, recGovM,
           topClientesParticular: Object.entries(cliPart).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([n]) => n),
           top10Particular: Object.values(cliPart).sort((a, b) => b - a).slice(0, 10).reduce((a, b) => a + b, 0),
           diaFornecedores: (() => {
