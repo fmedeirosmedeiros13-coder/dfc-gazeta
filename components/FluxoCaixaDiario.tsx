@@ -668,6 +668,22 @@ export const FluxoCaixaDiario: React.FC<FluxoCaixaDiarioProps> = ({
       // e aparece como "INTERNA".
       const SIGLA_CIA: Record<string, string> = { '1': 'S/A', '2': 'TVG', '3': 'TVC', '4': 'TVN', '5': 'MIX', '6': 'FM 102', '14': 'VÍDEO', '17': 'DIFUSORA', '18': 'CIDADÃ', '22': 'FM LINH.', '23': 'N. GERAÇÃO' };
       const siglaCia = (id: string) => SIGLA_CIA[String(id).replace(/^0+(?=\d)/, '')] || `Emp ${id}`;
+      const [movs, setMovs] = useMovimentosTransf();
+      // Contrapartes REAIS de cada empresa/dia, a partir dos mútuos lançados no
+      // procedimento "Lançar transferência / mútuo" (quem paga e quem recebe).
+      const partesMov = useMemo(() => {
+          const norm = (c: string) => String(c).replace(/^0+(?=\d)/, '');
+          const out: Record<string, { de: string[]; para: string[] }> = {};
+          const add = (lista: string[], s: string) => { if (!lista.includes(s)) lista.push(s); };
+          movs.forEach(x => {
+              if (x.tipo !== 'MUTUO' || !x.valor) return;
+              const o = (out[`${norm(x.origemCia)}|${x.date}`] ||= { de: [], para: [] });
+              const d = (out[`${norm(x.destinoCia)}|${x.date}`] ||= { de: [], para: [] });
+              add(o.para, siglaCia(x.destinoCia));
+              add(d.de, siglaCia(x.origemCia));
+          });
+          return out;
+      }, [movs]);
       const mutuoInfo = useMemo(() => {
           const porDia: Record<string, Record<string, number>> = {};
           Object.entries(dfcManualValues || {}).forEach(([k, v]) => {
@@ -685,6 +701,14 @@ export const FluxoCaixaDiario: React.FC<FluxoCaixaDiarioProps> = ({
               const recebem = Object.entries(cias).filter(([, v]) => Math.round(v) > 0);
               Object.entries(cias).forEach(([cid, v]) => {
                   const key = `${cid}|${date}`;
+                  const pm = partesMov[key];
+                  if (pm && Math.round(v) !== 0) {
+                      // Há mútuo lançado: mostra as contrapartes reais (não deduz pelo saldo líquido do dia)
+                      const partes = [pm.de.length ? `← ${pm.de.join(', ')}` : '', pm.para.length ? `→ ${pm.para.join(', ')}` : ''].filter(Boolean);
+                      const tt = [pm.de.length ? `recebe de ${pm.de.join(', ')}` : '', pm.para.length ? `paga para ${pm.para.join(', ')}` : ''].filter(Boolean).join(' e ');
+                      out[key] = { tipo: Math.round(v) < 0 ? 'cede' : 'recebe', tag: `MÚTUO ${partes.join(' · ')}`, title: `${siglaCia(cid)} ${tt} por mútuo — líquido do dia R$ ${fmt(v)}${Math.round(v) < 0 ? ' (saída)' : ' (entrada)'}` };
+                      return;
+                  }
                   if (Math.round(v) < 0) {
                       const p = recebem.map(([c]) => siglaCia(c));
                       out[key] = { tipo: 'cede', tag: `MÚTUO → ${p.join(', ') || '?'}`, title: `${siglaCia(cid)} empresta/paga R$ ${fmt(v)} por mútuo${p.length ? ' para ' + p.join(', ') : ' (falta lançar quem recebe)'}` };
@@ -697,9 +721,8 @@ export const FluxoCaixaDiario: React.FC<FluxoCaixaDiarioProps> = ({
               });
           });
           return out;
-      }, [dfcManualValues]);
+      }, [dfcManualValues, partesMov]);
       // ── Movimentos lançados (transferência/mútuo) ─────────────────────────────
-      const [movs, setMovs] = useMovimentosTransf();
       const [movModal, setMovModal] = useState<{ aberto: boolean; data?: string; filtro?: { cia: string; banco: string } | null }>({ aberto: false });
       const aplicarDeltas = (deltas: Record<string, number>) => {
           Object.entries(deltas).forEach(([k, d]) => {
