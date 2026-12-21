@@ -1480,7 +1480,7 @@ export const GestaoLancamentos: React.FC<GestaoLancamentosProps> = ({ transactio
   // só o arquivo novo). Sem ela, usa os pagamentos reais do sistema.
   const runCalendarGeneration = (calendarItems: Transaction[], payables: Transaction[], windowRows?: Transaction[]) => {
       // Só pagamentos REAIS (não os que o próprio Calendário gerou) contam como "já presente".
-      const realPayables = payables.filter(p => !p.generatedFromCalendarId);
+      const realPayables = payables.filter(p => !p.generatedFromCalendarId && !p.ajustePagtoDia);   // AJ PAGTO DIA não conta como pagamento real (senão apagava a obrigação zerada no Igualar)
       // Cada pagamento real registra TODAS as chaves possíveis (fornecedor+fluxo,
       // empresa+fluxo, e espécie-Comissão+fluxo) — assim uma obrigação do
       // Calendário sem fornecedor (Folha) ou de Comissão (por espécie) casa

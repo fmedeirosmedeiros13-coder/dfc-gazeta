@@ -422,21 +422,93 @@ export function confrontarPagamentoDoDia(transactions: Transaction[], linhas: Li
  */
 export function montarAjustesPagamentoDoDia(res: ResultadoConfronto, transactions: Transaction[]): AplicacaoPagtoDia {
   const empresas = res.empresas.filter(e => e.ajuste !== 0);
-  const adicionar: Transaction[] = empresas.filter(e => e.acrescimo > 0.005).map(e => ({
-    id: `ajpd-${e.empresa}-${e.data.split('/').reverse().join('')}-${Math.random().toString(36).slice(2, 8)}`,
-    date: e.data,
-    description: AJUSTE_DESCRICAO,
-    supplier: AJUSTE_FORNECEDOR,
-    supplierCode: '',
-    companyCode: e.empresa,
-    value: e.acrescimo,
-    type: TransactionType.PAYABLE,
-    status: 'PREVISTO' as const,
-    category: AJUSTE_CATEGORIA,
-    businessUnit: 'Corporativo',
-    species: 'AJ',
-    ajustePagtoDia: true,
-  }));
+  const adicionar: Transaction[] = [];
+
+  // ── Modelo de classificação de cada título que entrou/subiu ────────────────
+  // O AJ deixa de ser um valor único por empresa/dia: sai UM lançamento por
+  // título, com o fornecedor da planilha e o Tipo de Fluxo herdado de:
+  //   1) o próprio lançamento previsto do título (quando veio com valor maior);
+  //   2) a obrigação do Calendário da empresa/dia com o mesmo fornecedor;
+  //   3) o último lançamento do mesmo fornecedor no sistema (mesma empresa primeiro);
+  //   4) a obrigação do Calendário da empresa/dia com nome parecido ou, por fim,
+  //      a de valor mais próximo (o Calendário não tem nº de título, então o
+  //      Igualar zera a obrigação e o título real entra aqui no lugar dela).
+  // Sem modelo nenhum, fica sem Tipo de Fluxo (cai em Fornecedores, como antes).
+  const ehPrevistoReal = (t: Transaction) => t.type === TransactionType.PAYABLE && !isAjuste(t);
+  const ultimoDoFornecedor = new Map<string, Transaction>();   // "emp|forn" e "*|forn"
+  transactions.forEach(t => {
+    if (!ehPrevistoReal(t) || t.generatedFromCalendarId || !(t.flowTypeCode || '').trim()) return;
+    const f = normCod(t.supplierCode); if (!f) return;
+    const emp = normCompanyCode(t.companyCode);
+    [`${emp}|${f}`, `*|${f}`].forEach(k => {
+      const a = ultimoDoFornecedor.get(k);
+      if (!a || parseDate(t.date) >= parseDate(a.date)) ultimoDoFornecedor.set(k, t);
+    });
+  });
+  const primeiraPalavra = (s: unknown) => semAcento(String(s ?? '')).toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').trim().split(/\s+/).filter(w => w.length >= 3)[0] || '';
+  const CLASSIF: (keyof Transaction)[] = ['category', 'businessUnit', 'businessUnitCode', 'flowTypeCode', 'flowTypeLevel2', 'costCenter', 'accountCode', 'accountName', 'investmentDescription', 'species'];
+
+  empresas.forEach(e => {
+    const dataId = e.data.split('/').reverse().join('');
+    const previstosGrupo = transactions.filter(t => ehPrevistoReal(t) && t.status === 'PREVISTO' && !t.antecipadoPagtoDia
+      && diaUtil(t.date) === e.data && normCompanyCode(t.companyCode) === e.empresa);
+    const calLivres = previstosGrupo.filter(t => t.generatedFromCalendarId && (Number(t.valorAntesPagtoDia ?? t.value) || 0) > 0);
+    const usaCal = (c?: Transaction) => { if (c) calLivres.splice(calLivres.indexOf(c), 1); return c; };
+
+    const subiram = e.titulosTodos.filter(t => t.pagtoDia - t.previsto > 0.005);
+    const modelo = new Map<DiferencaTitulo, Transaction | undefined>();
+    // passos 1–3
+    subiram.forEach(t => {
+      const k = chaveTitulo(t.fornecCodigo, t.titulo);
+      let m: Transaction | undefined = t.tipo === 'VALOR'
+        ? previstosGrupo.find(p => !p.generatedFromCalendarId && String(p.documentNumber ?? '').trim() && chaveTitulo(p.supplierCode, p.documentNumber) === k)
+        : undefined;
+      if (!m && t.fornecCodigo) m = usaCal(calLivres.find(c => normCod(c.supplierCode) === t.fornecCodigo));
+      if (!m && t.fornecCodigo) m = ultimoDoFornecedor.get(`${e.empresa}|${t.fornecCodigo}`) || ultimoDoFornecedor.get(`*|${t.fornecCodigo}`);
+      modelo.set(t, m);
+    });
+    // passo 4 (só para quem ficou sem modelo): nome parecido, depois valor mais próximo
+    subiram.filter(t => !modelo.get(t)).forEach(t => {
+      const w = primeiraPalavra(t.fornecedor);
+      const c = w ? calLivres.find(x => primeiraPalavra(x.supplier || x.description) === w) : undefined;
+      if (c) modelo.set(t, usaCal(c));
+    });
+    subiram.filter(t => !modelo.get(t)).sort((a, b) => (b.pagtoDia - b.previsto) - (a.pagtoDia - a.previsto)).forEach(t => {
+      const v = t.pagtoDia - t.previsto;
+      const c = calLivres
+        .map(x => ({ x, r: v / (Number(x.valorAntesPagtoDia ?? x.value) || 1) }))
+        .filter(o => o.r >= 0.5 && o.r <= 2)
+        .sort((a, b) => Math.abs(Math.log(a.r)) - Math.abs(Math.log(b.r)))[0]?.x;
+      if (c) modelo.set(t, usaCal(c));
+    });
+
+    subiram.forEach((t, i) => {
+      const m = modelo.get(t);
+      const classif: Partial<Transaction> = {};
+      if (m) CLASSIF.forEach(f => { if (m[f] != null && m[f] !== '') (classif as Record<string, unknown>)[f] = m[f]; });
+      adicionar.push({
+        id: `ajpd-${e.empresa}-${dataId}-${i}-${Math.random().toString(36).slice(2, 8)}`,
+        date: e.data,
+        description: `${AJUSTE_DESCRICAO}${t.titulo ? ' — TÍT. ' + t.titulo : ''}`,
+        supplier: t.fornecedor || nome12(m?.supplier) || AJUSTE_FORNECEDOR,
+        supplierCode: t.fornecCodigo || '',
+        documentNumber: t.titulo || undefined,
+        companyCode: e.empresa,
+        value: r2(t.pagtoDia - t.previsto),
+        type: TransactionType.PAYABLE,
+        status: 'PREVISTO' as const,
+        category: AJUSTE_CATEGORIA,
+        businessUnit: 'Corporativo',
+        species: 'AJ',
+        ...classif,
+        ajustePagtoDia: true,
+      });
+    });
+    // Arredondamento: se a soma por título não fechar com o acréscimo da empresa, acerta no maior.
+    const doGrupo = adicionar.filter(a => a.companyCode === e.empresa && a.date === e.data);
+    const dif = r2(e.acrescimo - doGrupo.reduce((a, x) => a + x.value, 0));
+    if (Math.abs(dif) >= 0.01 && doGrupo.length) { const maior = doGrupo.reduce((a, b) => (b.value > a.value ? b : a)); maior.value = r2(maior.value + dif); }
+  });
 
   const novas = new Map<string, ReducaoTitulo>();
   empresas.forEach(e => e.reducoes.forEach(r => novas.set(r.id, r)));

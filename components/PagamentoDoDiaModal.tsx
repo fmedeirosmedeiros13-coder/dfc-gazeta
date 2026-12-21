@@ -224,7 +224,7 @@ export const PagamentoDoDiaModal: React.FC<Props> = ({ arquivo, resultado, onApl
 
         <div className="p-4 border-t border-slate-800 text-[11px] text-slate-400 space-y-1">
           <p>Conferência pelo <b>dia do pagamento</b> (Prev Pagto da planilha × data do previsto no DFC). Clique na empresa para ver título a título o que <b>entrou</b>, <b>saiu</b> ou <b>mudou de valor</b>.</p>
-          <p><b>Igualar</b> deixa o previsto de cada empresa igual ao da planilha, <b>menor ou maior</b>, título a título: o que <b>saiu</b> é zerado e o que veio com valor <b>menor</b> é reduzido (o valor original fica guardado); o que <b>entrou</b> ou <b>subiu</b> entra como lançamento <b>AJ PAGTO DIA</b> na empresa/dia (sem tipo de fluxo — cai em Fornecedores na DFC e no Banestes no FC Diário).</p>
+          <p><b>Igualar</b> deixa o previsto de cada empresa igual ao da planilha, <b>menor ou maior</b>, título a título: o que <b>saiu</b> é zerado e o que veio com valor <b>menor</b> é reduzido (o valor original fica guardado); o que <b>entrou</b> ou <b>subiu</b> entra como lançamento de ajuste (etiqueta <b>AJ</b>), <b>um por título</b>, com o fornecedor da planilha e o tipo de fluxo herdado do previsto do título, da obrigação do Calendário que ele substitui ou do histórico do fornecedor (sem nenhum deles, cai em Fornecedores). No FC Diário vai para o Banestes.</p>
           {temAnterior && (
             <p className="text-amber-300">Já existe ajuste deste dia ({ajustesAnterioresIds.length} AJ, {formatCurrency(ajustesAnterioresValor)}{reduzidosAnterioresIds.length ? `; ${reduzidosAnterioresIds.length} título(s) reduzido(s)` : ''}) — ele será desfeito e substituído por este.</p>
           )}
