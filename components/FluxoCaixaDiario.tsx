@@ -12,7 +12,7 @@ import { detectBank } from '../engines/bankExtratoDetector';
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 import { Transaction, TransactionType, ManualValues } from '../types';
 import { parseDate, BANKS_MAPPING, byDate, moveToNextBusinessDay, COMPANIES, calcResgAplicTotal, checkResgateSaldo, ResgCheck, calcAplicSaldoImportado, calcResgAplicByFund } from '../utils/finance';
-import { Calculator, AlertTriangle, Trash2, ArrowLeftRight } from 'lucide-react';
+import { Calculator, AlertTriangle, Trash2, ArrowLeftRight, Upload, CalendarDays, EyeOff, RotateCcw } from 'lucide-react';
 import { MovimentosModal, useMovimentosTransf, deltasDe, siglaCia as siglaMov, type MovimentoTransf } from './MovimentosTransf';
 
 // Data canônica em ISO (yyyy-mm-dd), independente do formato de exibição.
@@ -853,19 +853,78 @@ export const FluxoCaixaDiario: React.FC<FluxoCaixaDiarioProps> = ({
 
       return (
          <div className="bg-slate-900 rounded-xl shadow-lg border border-slate-800 overflow-hidden flex flex-col h-full animate-fadeIn">
-             {/* Header Toolbar */}
-             <div className="p-2 bg-slate-800 border-b border-slate-700 flex flex-wrap gap-3 items-center">
-                 <h2 className="text-xs font-bold uppercase pl-2 text-slate-200 flex items-center gap-2 shrink-0">
-                     <Calculator className="w-4 h-4 text-indigo-400" />
-                     Fluxo de Caixa - Simulação Diária
-                 </h2>
-                 <div className="flex flex-wrap gap-2">
+             {/* Header Toolbar — padronizado: linha 1 = título + filtros; linha 2 = ações.
+                 Todos os controles com a mesma altura (h-7), mesma fonte e mesmo raio.
+                 Ação principal sólida (Importar), secundárias contornadas, e as de
+                 limpeza agrupadas à direita, separadas das demais. */}
+             {(() => {
+                 const BTN = 'inline-flex items-center gap-1.5 h-7 px-3 rounded-md text-[10px] font-bold uppercase tracking-wide border transition-colors whitespace-nowrap';
+                 const BTN_SEC = `${BTN} bg-slate-900 text-slate-200 border-slate-600 hover:border-indigo-400 hover:text-white`;
+                 const CAMPO = 'h-7 px-2 rounded-md text-[10px] font-bold bg-slate-900 text-slate-200 border border-slate-600 focus:outline-none focus:border-indigo-400';
+                 const ROTULO = 'inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-slate-400';
+                 return (
+             <div className="px-3 py-2 bg-slate-800 border-b border-slate-700 flex flex-col gap-2">
+                 {/* Linha 1 — título e filtros do período */}
+                 <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                     <h2 className="text-xs font-bold uppercase tracking-wide text-slate-200 flex items-center gap-2 shrink-0">
+                         <Calculator className="w-4 h-4 text-indigo-400" />
+                         Fluxo de Caixa - Simulação Diária
+                     </h2>
+                     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                         <div className="flex items-center gap-1.5">
+                             <span className={ROTULO}><CalendarDays className="w-3 h-3" />Período</span>
+                             <input
+                                 type="date"
+                                 value={startISO}
+                                 onChange={e => { setPeriodStart(e.target.value); setHideBeforeDate(''); }}
+                                 className={CAMPO}
+                                 title="Data inicial do período exibido (padrão: segunda-feira)"
+                             />
+                             <span className="text-[10px] font-bold uppercase text-slate-500">até</span>
+                             <input
+                                 type="date"
+                                 value={endISO}
+                                 onChange={e => { setPeriodEnd(e.target.value); setHideBeforeDate(''); }}
+                                 className={CAMPO}
+                                 title="Data final do período exibido (padrão: segunda seguinte). Amplie para ver um período maior."
+                             />
+                             {(periodStart || periodEnd) && (
+                                 <button
+                                     onClick={() => { setPeriodStart(''); setPeriodEnd(''); setHideBeforeDate(''); }}
+                                     className={BTN_SEC}
+                                     title="Voltar para a semana padrão (segunda a segunda)"
+                                 >
+                                     <RotateCcw className="w-3 h-3" />
+                                     Semana
+                                 </button>
+                             )}
+                         </div>
+                         <div className="flex items-center gap-1.5">
+                             <span className={ROTULO}><EyeOff className="w-3 h-3" />Ocultar antes de</span>
+                             <select
+                                 value={hideBeforeDate}
+                                 onChange={e => setHideBeforeDate(e.target.value)}
+                                 className={`${CAMPO} ${hideBeforeDate ? '!bg-indigo-600 !text-white !border-indigo-500' : ''}`}
+                                 title="Oculta as colunas de dias anteriores à data escolhida (dentre as do período importado)"
+                             >
+                                 <option value="">Mostrar tudo</option>
+                                 {displayDates.map(d => (
+                                     <option key={d} value={d}>{d}</option>
+                                 ))}
+                             </select>
+                         </div>
+                     </div>
+                 </div>
+
+                 {/* Linha 2 — ações */}
+                 <div className="flex flex-wrap items-center gap-2">
                      <label
-                         className={`px-3 py-1 rounded text-[10px] font-bold uppercase transition-colors border ${
+                         className={`${BTN} ${
                              isImportingExtratos ? 'bg-slate-700 text-slate-500 border-slate-600 cursor-wait'
-                             : 'bg-emerald-600 text-white border-emerald-500 hover:bg-emerald-700 cursor-pointer'
+                             : 'bg-emerald-600 text-white border-emerald-500 hover:bg-emerald-500 cursor-pointer'
                          }`}
                      >
+                         <Upload className="w-3 h-3" />
                          {isImportingExtratos ? 'Lendo extratos...' : 'Importar Extratos Bancários'}
                          <input
                              type="file"
@@ -877,81 +936,43 @@ export const FluxoCaixaDiario: React.FC<FluxoCaixaDiarioProps> = ({
                              title="Selecione os PDFs de qualquer banco (Banestes, BB...) — o sistema identifica sozinho de qual banco é cada um e a data de dentro do próprio PDF"
                          />
                      </label>
-                     {onClearBankExtracts && Object.keys(dfcManualValues || {}).some(k => k.startsWith('sim_close_') || k.startsWith('sim_sd_ini_')) && (
-                         <button
-                             onClick={onClearBankExtracts}
-                             className="flex items-center gap-1.5 px-3 py-1 rounded text-[10px] font-bold uppercase border bg-slate-800 text-slate-400 border-slate-700 hover:text-rose-400 hover:border-rose-800/50 transition-colors"
-                             title="Limpa os saldos de extratos já importados (não afeta o Resg Aplic digitado manualmente)"
-                         >
-                             <Trash2 className="w-3 h-3" />
-                             Limpar Extratos
-                         </button>
-                     )}
                      <button
                          onClick={() => setMovModal({ aberto: true, data: displayDates.find(d => !hideBeforeDate || parseDate(d) >= parseDate(hideBeforeDate)) || displayDates[0], filtro: null })}
-                         className="flex items-center gap-1.5 px-3 py-1 rounded text-[10px] font-bold uppercase border bg-violet-700 text-white border-violet-500 hover:bg-violet-600 transition-colors"
+                         className={BTN_SEC}
                          title="Lança mútuo entre empresas ou transferência entre bancos — preenche as duas pontas da coluna Transf"
                      >
-                         <ArrowLeftRight className="w-3 h-3" />
+                         <ArrowLeftRight className="w-3 h-3 text-violet-400" />
                          Lançar transferência / mútuo
                      </button>
-                     {/* TESTE — remover antes de produção (pedido do usuário). */}
-                     {onTestWipeAll && (
-                         <button
-                             onClick={onTestWipeAll}
-                             className="flex items-center gap-1.5 px-3 py-1 rounded text-[10px] font-bold uppercase border bg-amber-950/60 text-amber-400 border-amber-700/60 hover:bg-amber-900/60 transition-colors"
-                             title="[TESTE] Apaga tudo direto no banco local (IndexedDB), sem esperar o salvamento automático"
-                         >
-                             <Trash2 className="w-3 h-3" />
-                             🧪 TESTE: Limpar Tudo
-                         </button>
-                     )}
-                     <div className="flex items-center gap-1.5">
-                         <label className="text-[10px] font-bold uppercase text-slate-400">Período:</label>
-                         <input
-                             type="date"
-                             value={startISO}
-                             onChange={e => { setPeriodStart(e.target.value); setHideBeforeDate(''); }}
-                             className="px-2 py-1 rounded text-[10px] bg-slate-700 text-slate-200 border border-slate-600"
-                             title="Data inicial do período exibido (padrão: segunda-feira)"
-                         />
-                         <span className="text-[10px] text-slate-500">até</span>
-                         <input
-                             type="date"
-                             value={endISO}
-                             onChange={e => { setPeriodEnd(e.target.value); setHideBeforeDate(''); }}
-                             className="px-2 py-1 rounded text-[10px] bg-slate-700 text-slate-200 border border-slate-600"
-                             title="Data final do período exibido (padrão: segunda seguinte). Amplie para ver um período maior."
-                         />
-                         {(periodStart || periodEnd) && (
+
+                     {/* Limpezas — à direita, separadas das ações do dia a dia */}
+                     <div className="flex flex-wrap items-center gap-2 ml-auto">
+                         {onClearBankExtracts && Object.keys(dfcManualValues || {}).some(k => k.startsWith('sim_close_') || k.startsWith('sim_sd_ini_')) && (
                              <button
-                                 onClick={() => { setPeriodStart(''); setPeriodEnd(''); setHideBeforeDate(''); }}
-                                 className="px-2 py-1 rounded text-[10px] font-bold uppercase bg-slate-800 text-slate-400 border border-slate-700 hover:text-slate-200 transition-colors"
-                                 title="Voltar para a semana padrão (segunda a segunda)"
+                                 onClick={onClearBankExtracts}
+                                 className={`${BTN} bg-slate-900 text-slate-400 border-slate-600 hover:text-rose-400 hover:border-rose-700`}
+                                 title="Limpa os saldos de extratos já importados (não afeta o Resg Aplic digitado manualmente)"
                              >
-                                 Semana
+                                 <Trash2 className="w-3 h-3" />
+                                 Limpar Extratos
+                             </button>
+                         )}
+                         {/* TESTE — remover antes de produção (pedido do usuário). */}
+                         {onTestWipeAll && (
+                             <button
+                                 onClick={onTestWipeAll}
+                                 className={`${BTN} bg-slate-900 text-amber-400 border-amber-700/70 hover:bg-amber-950/60 hover:border-amber-500`}
+                                 title="[TESTE] Apaga tudo direto no banco local (IndexedDB), sem esperar o salvamento automático"
+                             >
+                                 <Trash2 className="w-3 h-3" />
+                                 Teste: Limpar Tudo
                              </button>
                          )}
                      </div>
-                     <div className="flex items-center gap-1.5">
-                         <label className="text-[10px] font-bold uppercase text-slate-400">Ocultar antes de:</label>
-                         <select
-                             value={hideBeforeDate}
-                             onChange={e => setHideBeforeDate(e.target.value)}
-                             className={`px-2 py-1 rounded text-[10px] font-bold uppercase transition-colors border ${hideBeforeDate ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-700 text-slate-300 border-slate-600'}`}
-                             title="Oculta as colunas de dias anteriores à data escolhida (dentre as do período importado)"
-                         >
-                             <option value="">Mostrar tudo</option>
-                             {displayDates.map(d => (
-                                 <option key={d} value={d}>{d}</option>
-                             ))}
-                         </select>
-                     </div>
-                     <button className="px-3 py-1 bg-blue-600 text-white rounded text-[10px] font-bold uppercase hover:bg-blue-700">
-                         Exportar Excel
-                     </button>
                  </div>
              </div>
+                 );
+             })()}
 
              {/* Confirmação da importação de extratos — sem repetir os saldos, que já
                  aparecem direto na tabela (SD Inicial de cada banco). Mantém só os
